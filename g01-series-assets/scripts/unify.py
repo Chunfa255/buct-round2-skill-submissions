@@ -9,9 +9,11 @@ import math
 from pathlib import Path
 import re
 import shutil
+import struct
 import subprocess
 import tempfile
 from xml.etree import ElementTree as ET
+import zlib
 
 SVG = "{http://www.w3.org/2000/svg}"
 LINK = "{http://www.w3.org/1999/xlink}"
@@ -29,6 +31,20 @@ def check(ok, msg):
 
 def sha(blob):
     return hashlib.sha256(blob).hexdigest()
+
+
+def json_equal(a, b):
+    if type(a) is bool or type(b) is bool:
+        return type(a) is type(b) and a == b
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+        return a == b
+    if type(a) is not type(b):
+        return False
+    if isinstance(a, list):
+        return len(a) == len(b) and all(json_equal(x, y) for x, y in zip(a, b))
+    if isinstance(a, dict):
+        return a.keys() == b.keys() and all(json_equal(a[k], b[k]) for k in a)
+    return a == b
 
 
 def write(path, obj):
@@ -62,40 +78,253 @@ def xml(blob):
     return root, ids
 
 
-def image_info(blob):
-    from PIL import Image
+def _png_info_stdlib(blob, allow_uniform=False):
+    check(blob.startswith(b"\x89PNG\r\n\x1a\n"), "not PNG")
+    pos, ihdr, plte, trns, idat, saw_iend = 8, None, None, None, [], False
+    while pos + 12 <= len(blob):
+        length = struct.unpack(">I", blob[pos:pos + 4])[0]
+        ctype = blob[pos + 4:pos + 8]
+        end = pos + 8 + length
+        check(end + 4 <= len(blob), "not PNG")
+        cdata = blob[pos + 8:end]
+        crc = struct.unpack(">I", blob[end:end + 4])[0]
+        check((zlib.crc32(ctype + cdata) & 0xFFFFFFFF) == crc, "not PNG")
+        pos = end + 4
+        if ctype == b"IHDR":
+            check(ihdr is None and len(cdata) == 13, "not PNG")
+            ihdr = cdata
+        elif ctype == b"PLTE":
+            plte = cdata
+        elif ctype == b"tRNS":
+            trns = cdata
+        elif ctype == b"IDAT":
+            idat.append(cdata)
+        elif ctype == b"IEND":
+            saw_iend = True
+            break
+    check(ihdr is not None and idat and saw_iend, "not PNG")
+    w, h, depth, ctype, comp, filt, interlace = struct.unpack(">IIBBBBB", ihdr)
+    check(w > 0 and h > 0 and comp == 0 and filt == 0, "not PNG")
+    check(interlace == 0, "unsupported interlaced PNG without Pillow")
+    channels = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}.get(ctype)
+    check(channels is not None and depth in (1, 2, 4, 8, 16), "not PNG")
+    if ctype == 3:
+        check(depth in (1, 2, 4, 8) and plte is not None and len(plte) % 3 == 0, "not PNG")
+    elif ctype in (2, 4, 6):
+        check(depth in (8, 16), "not PNG")
+    stride = (w * channels * depth + 7) // 8
+    try:
+        raw = zlib.decompress(b"".join(idat))
+    except zlib.error:
+        raise ValueError("not PNG")
+    check(len(raw) == h * (stride + 1), "not PNG")
+    bpp = max(1, (channels * depth + 7) // 8)
+    prev = bytearray(stride)
+    lo = [255, 255, 255, 255]
+    hi = [0, 0, 0, 0]
+    trns_gray = struct.unpack(">H", trns)[0] if ctype == 0 and trns and len(trns) == 2 else None
+    trns_rgb = struct.unpack(">HHH", trns) if ctype == 2 and trns and len(trns) == 6 else None
+    scale = 255 // ((1 << depth) - 1) if depth < 8 else 1
+    for y in range(h):
+        off = y * (stride + 1)
+        ftype = raw[off]
+        row = bytearray(raw[off + 1:off + 1 + stride])
+        if ftype == 1:
+            for i in range(bpp, stride):
+                row[i] = (row[i] + row[i - bpp]) & 255
+        elif ftype == 2:
+            for i in range(stride):
+                row[i] = (row[i] + prev[i]) & 255
+        elif ftype == 3:
+            for i in range(stride):
+                a = row[i - bpp] if i >= bpp else 0
+                row[i] = (row[i] + ((a + prev[i]) >> 1)) & 255
+        elif ftype == 4:
+            for i in range(stride):
+                a = row[i - bpp] if i >= bpp else 0
+                b = prev[i]
+                c = prev[i - bpp] if i >= bpp else 0
+                p = a + b - c
+                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                pr = a if pa <= pb and pa <= pc else (b if pb <= pc else c)
+                row[i] = (row[i] + pr) & 255
+        elif ftype != 0:
+            raise ValueError("not PNG")
+        prev = row
+        if ctype == 6 and depth == 8:
+            for ch in range(4):
+                band = row[ch::4]
+                lo[ch] = min(lo[ch], min(band))
+                hi[ch] = max(hi[ch], max(band))
+        elif ctype == 2 and depth == 8 and trns_rgb is None:
+            for ch in range(3):
+                band = row[ch::3]
+                lo[ch] = min(lo[ch], min(band))
+                hi[ch] = max(hi[ch], max(band))
+            lo[3] = min(lo[3], 255)
+            hi[3] = max(hi[3], 255)
+        else:
+            for x in range(w):
+                if ctype == 6:
+                    r, g, b, a = row[x * 8], row[x * 8 + 2], row[x * 8 + 4], row[x * 8 + 6]
+                elif ctype == 2:
+                    if depth == 8:
+                        rv, gv, bv = row[x * 3], row[x * 3 + 1], row[x * 3 + 2]
+                        r, g, b = rv, gv, bv
+                    else:
+                        rv, gv, bv = struct.unpack_from(">HHH", row, x * 6)
+                        r, g, b = rv >> 8, gv >> 8, bv >> 8
+                    a = 0 if trns_rgb == (rv, gv, bv) else 255
+                elif ctype == 4:
+                    if depth == 8:
+                        v, a = row[x * 2], row[x * 2 + 1]
+                    else:
+                        v, a = row[x * 4], row[x * 4 + 2]
+                    r = g = b = v
+                elif ctype == 0:
+                    if depth == 16:
+                        raw_v = struct.unpack_from(">H", row, x * 2)[0]
+                        v = raw_v >> 8
+                    elif depth == 8:
+                        raw_v = v = row[x]
+                    else:
+                        per_byte = 8 // depth
+                        shift = 8 - depth * ((x % per_byte) + 1)
+                        raw_v = (row[x // per_byte] >> shift) & ((1 << depth) - 1)
+                        v = raw_v * scale
+                    r = g = b = v
+                    a = 0 if trns_gray == raw_v else 255
+                else:
+                    if depth == 8:
+                        idx = row[x]
+                    else:
+                        per_byte = 8 // depth
+                        shift = 8 - depth * ((x % per_byte) + 1)
+                        idx = (row[x // per_byte] >> shift) & ((1 << depth) - 1)
+                    check(idx * 3 + 3 <= len(plte), "not PNG")
+                    r, g, b = plte[idx * 3], plte[idx * 3 + 1], plte[idx * 3 + 2]
+                    a = trns[idx] if trns and idx < len(trns) else 255
+                for ch, val in enumerate((r, g, b, a)):
+                    if val < lo[ch]:
+                        lo[ch] = val
+                    if val > hi[ch]:
+                        hi[ch] = val
+    extrema = list(zip(lo, hi))
+    check(extrema[3][1] > 0, "blank PNG")
+    if not allow_uniform:
+        check(any(a != b for a, b in extrema), "blank PNG")
+    return [w, h]
+
+
+def image_info(blob, allow_uniform=False):
+    try:
+        from PIL import Image
+    except ModuleNotFoundError:
+        return _png_info_stdlib(blob, allow_uniform=allow_uniform)
     with Image.open(io.BytesIO(blob)) as img:
         check(img.format == "PNG", "not PNG")
         img.load()
         rgba = img.convert("RGBA")
-        check(rgba.getbbox() and any(lo != hi for lo,hi in rgba.getextrema()), "blank PNG")
+        extrema = rgba.getextrema()
+        check(extrema[3][1] > 0, "blank PNG")
+        if not allow_uniform:
+            check(any(lo != hi for lo, hi in extrema), "blank PNG")
         return list(img.size)
 
 
-def render(dst, png, width, log):
+def render(dst, png, width, log, probe=False):
+    if width is not None:
+        check(type(width) is int and width > 0, "bad PNG width")
     if shutil.which("inkscape"):
-        cmd = ["inkscape",str(dst),"-o",str(png)]
+        cmd = ["inkscape", str(dst), "-o", str(png)]
         if width is not None:
-            check(type(width) is int and width > 0, "bad PNG width")
-            cmd.extend(["-w",str(width)])
-        r = subprocess.run(cmd,capture_output=True,text=True,timeout=60)
-        log.update(renderer="inkscape",messages=r.stderr.strip())
+            cmd.extend(["-w", str(width)])
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+        log.update(renderer="inkscape", messages=r.stderr.strip())
         check(not r.returncode, r.stderr)
     else:
-        import cairosvg
-        cairosvg.svg2png(bytestring=dst.read_bytes(),write_to=str(png),output_width=width)
-        log.update(renderer="cairosvg")
-    log["pixels"] = image_info(png.read_bytes())
+        try:
+            import cairosvg
+        except ModuleNotFoundError:
+            rsvg = shutil.which("rsvg-convert")
+            check(rsvg, "no SVG renderer available")
+            cmd = [rsvg, "-o", str(png)]
+            if width is not None:
+                cmd.extend(["-w", str(width)])
+            cmd.append(str(dst))
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+            log.update(renderer="rsvg-convert", messages=r.stderr.strip())
+            check(not r.returncode, r.stderr)
+        else:
+            cairosvg.svg2png(bytestring=dst.read_bytes(), write_to=str(png), output_width=width)
+            log.update(renderer="cairosvg")
+    if probe:
+        return
+    log["pixels"] = image_info(png.read_bytes(), allow_uniform=False)
     check(width is None or log["pixels"][0] == width, "incorrect preview width")
     log["png_sha256"] = sha(png.read_bytes())
+
+
+def visible_slots(target, slots, report):
+    """Ablate each filled slot; unchanged pixels mean it contributes nothing."""
+    if not slots:
+        return
+    if not (shutil.which("rsvg-convert") or shutil.which("inkscape")):
+        try:
+            import cairosvg
+        except (ImportError, OSError):
+            report["visibility"] = "not tested: renderer unavailable; inspect manually"
+            return
+    root, nodes = xml(target.read_bytes())
+    with tempfile.TemporaryDirectory(dir=target.parent.parent) as td:
+        svg, png = Path(td)/"probe.svg", Path(td)/"probe.png"
+        def raster(width):
+            ET.ElementTree(root).write(svg, encoding="utf-8")
+            # A blank comparison after hiding the only object is valid.
+            render(svg, png, width, {}, probe=True)
+            blob = png.read_bytes()
+            try:
+                from PIL import Image
+            except ImportError:
+                # Identical decoded scanlines guarantee identical pixels with
+                # this deterministic renderer. Ignore metadata like timestamps.
+                i, chunks, scan = 8, [], []
+                while i+12 <= len(blob):
+                    size, kind = struct.unpack_from(">I4s",blob,i)
+                    part = blob[i+8:i+8+size]
+                    if kind in (b"IHDR",b"PLTE",b"tRNS"): chunks.append(part)
+                    if kind == b"IDAT": scan.append(part)
+                    i += 12+size
+                return sha(b"".join(chunks)+zlib.decompress(b"".join(scan)))
+            with Image.open(io.BytesIO(blob)) as img:
+                return sha(img.convert("RGBA").tobytes())
+        pending = list(slots)
+        evidence = {}
+        for width in (800, 2400):
+            full = raster(width)
+            for key in pending[:]:
+                node = nodes[key]
+                child = node[0]
+                node.remove(child)
+                try:
+                    without = raster(width)
+                finally:
+                    node.insert(0,child)
+                if without != full:
+                    evidence[key] = dict(width=width,full=full,without=without)
+                    pending.remove(key)
+            if not pending:
+                break
+        check(not pending, f"{target.name}: no visible contribution at two scales; inspect slots {pending}")
+        report["visibility"] = evidence
 
 
 def insert(slot, meta, blob):
     check(slot.tag == SVG+"g" and not len(slot) and not (slot.text or "").strip(), "need empty SVG g slot")
     if meta["file"].lower().endswith(".png"):
-        image_info(blob)
+        image_info(blob, allow_uniform=True)
         box = meta["box"]
-        check(len(box)==4 and all(math.isfinite(x) for x in box) and min(box[2:])>0, "bad image box")
+        check(len(box)==4 and all(isinstance(x,(int,float)) and not isinstance(x,bool) and math.isfinite(x) for x in box) and min(box[2:])>0, "bad image box")
         attrs = dict(zip(("x","y","width","height"),map(str,box)))
         attrs[LINK+"href"] = "data:image/png;base64,"+base64.b64encode(blob).decode()
         ET.SubElement(slot, SVG+"image",attrs)
@@ -170,6 +399,7 @@ def process(base, dst, item, registry, blobs, mapping, audit):
     report.update(roles=roles,projection_before=before,projection_after=after,svg_sha256=sha(target.read_bytes()))
     if item.get("preview"):
         render(target, dst/item["preview"],item.get("width"),report)
+    visible_slots(target, slots, report)
     audit.append(report)
 
 
@@ -182,12 +412,12 @@ def verify_ledger(job, base, path):
         name = item["name"]
         row = expected[name]
         for key in ("source","orientation","slots","roles","locked","preview"):
-            check(row.get(key)==item.get(key), f"ledger {name}: {key} mismatch")
+            check(json_equal(row.get(key), item.get(key)), f"ledger {name}: {key} mismatch")
         check(sha(read(base,row["source"]))==row["source_sha256"], f"ledger {name}: input changed")
     for key in ("mapping","registry"):
         check(job[key]==ledger[key],f"ledger {key} filename mismatch")
     for key, value in ledger["refs"].items():
-        check(key in job["result"] and job["result"][key]==value, f"ledger result reference mismatch: {key}")
+        check(key in job["result"] and json_equal(job["result"][key], value), f"ledger result reference mismatch: {key}")
 
 
 def carry_mapping(previous, ledger, job, output, registry, blobs, mapping):
@@ -216,13 +446,78 @@ def carry_mapping(previous, ledger, job, output, registry, blobs, mapping):
             mapping.append(row)
 
 
+def prior_mapped_figures(directory, exclude, targets, registry):
+    found = set()
+    assets = registry["assets"]
+    for path in sorted(directory.glob("*.json")):
+        if path.resolve() == exclude.resolve():
+            continue
+        try:
+            data = json.loads(path.read_text(encoding="utf8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            continue
+        if isinstance(data, list) and all(
+            isinstance(r, dict) and isinstance(r.get("figure"), str)
+            and isinstance(r.get("stage"), str) and isinstance(r.get("asset"), str)
+            for r in data
+        ):
+            for r in data:
+                if r["figure"] in targets and r["asset"] in assets:
+                    expected_sha = assets[r["asset"]].get("sha256")
+                    if "sha256" not in r or r["sha256"] == expected_sha:
+                        found.add(r["figure"])
+    return found
+
+
+def verify_artifact_references(result, job, output):
+    """For documented layouts, bind result references to produced files."""
+    figures = {item["name"]: item.get("preview") for item in job["figures"]}
+    expected_names = set(figures) | {p for p in figures.values() if p}
+    layout = job.get("artifact_layout","auto")
+    check(layout in ("auto","custom"), "unknown artifact_layout")
+    if layout=="custom":
+        return "custom layout: check references manually"
+    grouped = result.get("delivery")
+    if (isinstance(grouped,dict) and isinstance(grouped.get("resources"),dict)
+            and {"style","links"} <= grouped["resources"].keys()
+            and isinstance(grouped.get("artwork"),list)
+            and all(isinstance(row,dict) and isinstance(row.get("files"),dict)
+                    and "vector" in row["files"] for row in grouped["artwork"])):
+        rows, resources = grouped["artwork"], grouped["resources"]
+        check(isinstance(rows,list) and isinstance(resources,dict), "invalid delivery references")
+        seen = set()
+        for row in rows:
+            check(isinstance(row,dict) and isinstance(row.get("files"),dict), "invalid artwork files")
+            files = row["files"]
+            svg, preview = files.get("vector"), files.get("preview")
+            check(isinstance(svg,str) and svg in figures and svg not in seen,
+                  "unknown or duplicate artwork vector")
+            check(preview == figures[svg], f"{svg}: wrong or missing preview reference")
+            seen.add(svg)
+        check(seen == set(figures), "result omits assembled artwork")
+        style, mapping = resources.get("style"), resources.get("links")
+    elif {"figures", "style", "map"} <= result.keys() and all(isinstance(result[k],str) for k in ("style","map")) and isinstance(result["figures"],list) and all(
+            isinstance(ref,str) for ref in result["figures"]):
+        refs = result["figures"]
+        check(len(refs)==len(expected_names) and set(refs)==expected_names,
+              "result figure list differs from assembled artwork")
+        style,mapping = result["style"],result["map"]
+    else:
+        return "custom layout: check references manually"
+    check(style==job["registry"] and mapping==job["mapping"], "result points to wrong style or mapping")
+    check(all((output/p).is_file() for p in expected_names | {style,mapping}),
+          "result references missing artifact")
+    return "standard references verified"
+
+
 def assemble(plan, dest, reuse, case, ledger=None, previous=None):
     base = plan.resolve().parent
     job = json.loads(plan.read_text(encoding="utf8"))
     if ledger:
         verify_ledger(job, base, ledger)
     result = job["result"]
-    check(result["case_id"] == case["case_id"],"case_id mismatch")
+    check("case_id" in result and "case_id" in case and json_equal(result["case_id"], case["case_id"]),
+          "case_id mismatch")
     check(set(job["required"]) <= result.keys(), "missing mapped result keys")
     contract = case.get("output_contract")
     if isinstance(contract,dict):
@@ -245,33 +540,9 @@ def assemble(plan, dest, reuse, case, ledger=None, previous=None):
     elif not (isinstance(contract,dict) and set(contract)=={"required"} and
               isinstance(required,list) and all(isinstance(k,str) for k in required)):
         raise ValueError("unsupported output contract; verify its fields before assembly")
-    carry = json.loads(ledger.read_text(encoding="utf8")).get("carry") if ledger else None
+    ledger_data = json.loads(ledger.read_text(encoding="utf8")) if ledger else {}
+    carry = ledger_data.get("carry")
     check(bool(previous)==bool(carry) and (not previous or reuse), "need matching carry ledger, previous map and reuse")
-    # A pure re-render may have intentionally unmapped, frozen figures.
-    # Require evidence from the prior manifest or explicit non-mapped inventory.
-    untouched = {f["name"] for f in job["figures"] if not f.get("slots") and not f.get("roles")}
-    if not previous and not reuse and untouched:
-        # Rendered symbols inserted by this assembler are nested groups or images.
-        for f in job["figures"]:
-            if f["name"] not in untouched:
-                continue
-            _, nodes = xml(read(base,f["source"]))
-            existing = any(el.tag==SVG+"g" and len(el)==1 and el[0].tag in (SVG+"g",SVG+"image")
-                           for el in nodes.values())
-            if existing:
-                declared = json.loads(ledger.read_text(encoding="utf8")).get("unmapped",[]) if ledger else []
-                check(f["name"] in declared,"ambiguous inheritance: audit existing groups before assembly")
-    if reuse and untouched and not previous:
-        manifest = reuse.parent / job["mapping"]
-        check(Path(job["mapping"]).name==job["mapping"], "invalid mapping name")
-        declared = json.loads(ledger.read_text(encoding="utf8")).get("unmapped",[]) if ledger else []
-        check(set(declared)<=untouched, "invalid unmapped declaration")
-        if manifest.is_file():
-            prior = json.loads(manifest.read_text(encoding="utf8"))
-            check(not any(r["figure"] in untouched for r in prior),
-                  "inheritance required: provide carry and --previous-map")
-        else:
-            check(set(declared)==untouched, "ambiguous inheritance: need prior map or explicit unmapped inventory")
     if reuse:
         registry = json.loads(reuse.read_text(encoding="utf8"))
         check("assets" not in job and "styles" not in job,"reuse cannot override registry")
@@ -289,6 +560,35 @@ def assemble(plan, dest, reuse, case, ledger=None, previous=None):
         digest = sha(blobs[key])
         check(meta.get("sha256",digest)==digest and (not reuse or "sha256" in meta), f"asset drift: {key}")
         meta["sha256"] = digest
+    # A pure re-render may have intentionally unmapped, frozen figures.
+    # Require evidence from the prior manifest or explicit non-mapped inventory.
+    untouched = {f["name"] for f in job["figures"] if not f.get("slots") and not f.get("roles")}
+    if not previous and untouched:
+        declared = ledger_data.get("unmapped",[])
+        check(isinstance(declared,list) and all(isinstance(x,str) for x in declared), "invalid unmapped declaration")
+        check(set(declared)<=untouched, "invalid unmapped declaration")
+        asset_xmls = set()
+        if reuse:
+            check(Path(job["mapping"]).name==job["mapping"], "invalid mapping name")
+            for key,meta in registry["assets"].items():
+                probe = ET.Element(SVG+"g")
+                insert(probe,meta,blobs[key])
+                asset_xmls.add(ET.tostring(probe[0]))
+            check(not prior_mapped_figures(reuse.parent, reuse, untouched, registry),
+                  "inheritance required: provide carry and --previous-map")
+        for f in job["figures"]:
+            if f["name"] not in untouched:
+                continue
+            _, nodes = xml(read(base,f["source"]))
+            if asset_xmls and any(el.tag==SVG+"g" and len(el)==1 and ET.tostring(el[0]) in asset_xmls
+                                  for el in nodes.values()):
+                raise ValueError("inheritance required: provide carry and --previous-map")
+            existing = any(el.tag==SVG+"g" and len(el)==1 and el[0].tag in (SVG+"g",SVG+"image")
+                           for el in nodes.values())
+            if existing:
+                check(f["name"] in declared,"ambiguous inheritance: audit existing groups before assembly")
+        if reuse:
+            check(set(declared)==untouched, "ambiguous inheritance: need prior map or explicit unmapped inventory")
     names = ["result.json",job["registry"],job["mapping"]]
     check(job["figures"] and all(n.endswith(".json") for n in names),"bad JSON name or empty series")
     for f in job["figures"]:
@@ -318,6 +618,9 @@ def assemble(plan, dest, reuse, case, ledger=None, previous=None):
             check(actual==wanted and len(mapping)==len(wanted), "incomplete inheritance or wrong stage mapping")
         write(output/job["registry"],registry)
         write(output/job["mapping"],mapping)
+        reference_status = verify_artifact_references(result,job,output)
+        for report in audit:
+            report["artifact_references"] = reference_status
         write(work/"audit.json",audit)
         write(output/"result.json",result)
         check(sorted(p.name for p in output.iterdir()) == sorted(names),"file manifest mismatch")
