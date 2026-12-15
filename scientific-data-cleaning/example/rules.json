@@ -1,0 +1,13 @@
+{
+  "keys":["id","metric","day"],
+  "fields":{
+    "id":{"type":"id","casefold":true},
+    "metric":{"type":"text"},
+    "value":{"type":"number","missing":{"ND":"not_detected","-999":"sentinel","<LOD":"below_limit"},"unit_field":"unit","by":"metric","metrics":{
+      "length":{"target":"m","units":{"m":"1","cm":"0.01"},"min":"0"}
+    }},
+    "unit":{"type":"text"},
+    "day":{"type":"date","format":"%Y/%m/%d"}
+  },
+  "source":"Synthetic length dictionary. Nonnegative, metre scale. One record per id, metric and day."
+}

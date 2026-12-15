@@ -1,0 +1,7 @@
+id,metric,value,unit,day
+A01,length,120,cm,2025/02/01
+ a01 ,length,1.2,m,2025/02/01
+B02,length,ND,m,2025/02/02
+C03,length,0,m,2025/02/03
+D04,length,-2,m,2025/02/04
+E05,length,5,?,2025/02/05
