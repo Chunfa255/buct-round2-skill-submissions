@@ -1,0 +1,20 @@
+{
+  "case_id": "illustrative-demo-membrane-flux",
+  "note": "Illustrative synthetic example ONLY; not an official platform test case.",
+  "field_units": {
+    "water_flux_lmh": "L/(m^2*h)"
+  },
+  "output_contract": {
+    "required_fields": [
+      "case_id",
+      "status",
+      "figure_path",
+      "script_path",
+      "caption",
+      "statistics",
+      "sources",
+      "anomalies",
+      "uncertainty"
+    ]
+  }
+}

@@ -1,0 +1,319 @@
+{
+  "schema_version": "2.0.0",
+  "description": "Machine-readable chart selection, accessibility encoding, journal sizing, SI unit conversion, and scientific integrity rules for verifiable scientific data visualization.",
+  "palette_okabe_ito": [
+    {
+      "name": "blue",
+      "hex": "#0072B2",
+      "luminance": 0.148,
+      "marker": "circle",
+      "marker_hollow": false,
+      "dasharray": "",
+      "hatch": "none"
+    },
+    {
+      "name": "vermillion",
+      "hex": "#D55E00",
+      "luminance": 0.207,
+      "marker": "square",
+      "marker_hollow": true,
+      "dasharray": "3.5,2.0",
+      "hatch": "diag-right"
+    },
+    {
+      "name": "bluish_green",
+      "hex": "#009E73",
+      "luminance": 0.273,
+      "marker": "triangle",
+      "marker_hollow": false,
+      "dasharray": "1.5,1.5",
+      "hatch": "diag-left"
+    },
+    {
+      "name": "orange",
+      "hex": "#E69F00",
+      "luminance": 0.415,
+      "marker": "diamond",
+      "marker_hollow": true,
+      "dasharray": "6,2,1.5,2",
+      "hatch": "cross"
+    },
+    {
+      "name": "reddish_purple",
+      "hex": "#CC79A7",
+      "luminance": 0.296,
+      "marker": "triangle_down",
+      "marker_hollow": false,
+      "dasharray": "8,2",
+      "hatch": "horiz"
+    },
+    {
+      "name": "sky_blue",
+      "hex": "#56B4E9",
+      "luminance": 0.435,
+      "marker": "plus",
+      "marker_hollow": false,
+      "dasharray": "4,2,1,2",
+      "hatch": "vert"
+    },
+    {
+      "name": "black",
+      "hex": "#1F2937",
+      "luminance": 0.021,
+      "marker": "cross",
+      "marker_hollow": false,
+      "dasharray": "1,2",
+      "hatch": "dots"
+    },
+    {
+      "name": "yellow_darkened",
+      "hex": "#B8A600",
+      "luminance": 0.382,
+      "marker": "star",
+      "marker_hollow": true,
+      "dasharray": "10,2.5,2,2.5",
+      "hatch": "diag-dense"
+    }
+  ],
+  "journal_presets": {
+    "single_column": {
+      "label": "Journal Single Column (89 mm)",
+      "width_mm": 89.0,
+      "height_mm": 68.0,
+      "min_font_pt": 6.0,
+      "axis_title_pt": 7.5,
+      "tick_label_pt": 7.0,
+      "title_pt": 8.0,
+      "legend_pt": 6.8,
+      "stroke_axis_pt": 0.75,
+      "stroke_data_pt": 1.1,
+      "marker_r_pt": 2.3
+    },
+    "one_half_column": {
+      "label": "Journal 1.5 Column (120 mm)",
+      "width_mm": 120.0,
+      "height_mm": 84.0,
+      "min_font_pt": 7.0,
+      "axis_title_pt": 9.0,
+      "tick_label_pt": 7.5,
+      "title_pt": 9.5,
+      "legend_pt": 7.5,
+      "stroke_axis_pt": 0.85,
+      "stroke_data_pt": 1.3,
+      "marker_r_pt": 2.8
+    },
+    "double_column": {
+      "label": "Journal Double Column (183 mm)",
+      "width_mm": 183.0,
+      "height_mm": 115.0,
+      "min_font_pt": 8.0,
+      "axis_title_pt": 10.0,
+      "tick_label_pt": 8.5,
+      "title_pt": 11.0,
+      "legend_pt": 8.0,
+      "stroke_axis_pt": 0.9,
+      "stroke_data_pt": 1.5,
+      "marker_r_pt": 3.2
+    },
+    "report_wide": {
+      "label": "Technical Report Wide (160 mm)",
+      "width_mm": 160.0,
+      "height_mm": 100.0,
+      "min_font_pt": 7.5,
+      "axis_title_pt": 9.5,
+      "tick_label_pt": 8.0,
+      "title_pt": 10.5,
+      "legend_pt": 8.0,
+      "stroke_axis_pt": 0.85,
+      "stroke_data_pt": 1.4,
+      "marker_r_pt": 3.0
+    }
+  },
+  "unit_conversions": {
+    "mass_concentration": {
+      "base": "mg/L",
+      "factors_to_base": {
+        "kg/L": 1000000.0,
+        "g/L": 1000.0,
+        "mg/L": 1.0,
+        "ug/L": 0.001,
+        "ng/L": 0.000001,
+        "pg/L": 0.000000001,
+        "g/mL": 1000000.0,
+        "mg/mL": 1000.0,
+        "ug/mL": 1.0,
+        "ng/mL": 0.001
+      }
+    },
+    "molar_concentration": {
+      "base": "mmol/L",
+      "factors_to_base": {
+        "mol/L": 1000.0,
+        "M": 1000.0,
+        "mmol/L": 1.0,
+        "mM": 1.0,
+        "umol/L": 0.001,
+        "uM": 0.001,
+        "nmol/L": 0.000001,
+        "nM": 0.000001,
+        "pmol/L": 0.000000001,
+        "pM": 0.000000001
+      }
+    },
+    "mass": {
+      "base": "mg",
+      "factors_to_base": {
+        "kg": 1000000.0,
+        "g": 1000.0,
+        "mg": 1.0,
+        "ug": 0.001,
+        "ng": 0.000001
+      }
+    },
+    "volume": {
+      "base": "mL",
+      "factors_to_base": {
+        "L": 1000.0,
+        "mL": 1.0,
+        "uL": 0.001,
+        "nL": 0.000001
+      }
+    },
+    "time": {
+      "base": "s",
+      "factors_to_base": {
+        "d": 86400.0,
+        "h": 3600.0,
+        "min": 60.0,
+        "s": 1.0,
+        "ms": 0.001
+      }
+    },
+    "length": {
+      "base": "mm",
+      "factors_to_base": {
+        "m": 1000.0,
+        "cm": 10.0,
+        "mm": 1.0,
+        "um": 0.001,
+        "nm": 0.000001
+      }
+    },
+    "pressure": {
+      "base": "kPa",
+      "factors_to_base": {
+        "MPa": 1000.0,
+        "bar": 100.0,
+        "kPa": 1.0,
+        "Pa": 0.001
+      }
+    },
+    "voltage": {
+      "base": "mV",
+      "factors_to_base": {
+        "V": 1000.0,
+        "mV": 1.0,
+        "uV": 0.001
+      }
+    },
+    "percentage": {
+      "base": "percent",
+      "factors_to_base": {
+        "percent": 1.0,
+        "%": 1.0,
+        "pct": 1.0
+      }
+    }
+  },
+  "chart_selection_rules": {
+    "grouped_comparison": {
+      "intents": ["comparison", "compare", "group_comparison", "grouped_comparison", "proportion", "rate"],
+      "requirements": "Categorical x (or stratum) vs continuous numeric y or numerator/denominator proportion; baseline at 0 is physically meaningful.",
+      "rationale": "Encodes group summary magnitude by bar length from a true zero baseline (with denominator-weighted pooling when numerator/denominator counts are supplied), overlaid with individual observations or explicit numerator/denominator counts and explicitly defined uncertainty intervals (SD/SE/95% CI).",
+      "rejected_alternatives": [
+        {
+          "chart": "pie_chart",
+          "reason": "Angle and area perception distort magnitude comparisons across unordered categories and cannot show dispersion, sample denominators, or raw replicates."
+        },
+        {
+          "chart": "line_chart",
+          "reason": "Connecting unordered nominal categories with lines falsely implies continuity or interpolation between categories."
+        },
+        {
+          "chart": "bar_only_dynamite_plot",
+          "reason": "Bars without overlaid individual data points or explicit numerator/denominator counts obscure sample size, skew, and outliers."
+        }
+      ]
+    },
+    "dot_interval": {
+      "intents": ["comparison_nonzero", "dot_interval", "interval_comparison"],
+      "requirements": "Categorical x vs continuous numeric y with negative values, non-zero baseline, close/tied series, or long category labels in compact journal widths.",
+      "rationale": "Encodes summary value by position along a common scale with non-color redundant markers and explicit uncertainty intervals (solid vs dashed), avoiding truncated bar distortion and rotated-label overflow.",
+      "rejected_alternatives": [
+        {
+          "chart": "truncated_bar_chart",
+          "reason": "Truncating a bar chart axis exaggerates visual length ratios relative to numeric differences."
+        },
+        {
+          "chart": "rotated_vertical_bar_chart",
+          "reason": "Long multilingual category labels rotated beneath a compact single-column canvas clip outside the page boundary and collide with axis titles."
+        }
+      ]
+    },
+    "boxplot": {
+      "intents": ["distribution", "spread", "boxplot", "group_distribution"],
+      "requirements": "Continuous numeric y across one or more categorical groups.",
+      "rationale": "Displays non-parametric five-number summary (Q1, median, Q3, 1.5xIQR whiskers) together with all individual observations, exposing skewness, multimodality, and outliers without normality assumptions.",
+      "rejected_alternatives": [
+        {
+          "chart": "bar_mean_only",
+          "reason": "Mean-only bars hide skewness, heavy tails, and outlier observations."
+        }
+      ]
+    },
+    "histogram": {
+      "intents": ["histogram", "univariate_distribution", "frequency"],
+      "requirements": "Single continuous numeric variable with explicit uniform bin width and zero-based frequency axis.",
+      "rationale": "Shows empirical density/frequency across contiguous equal-width intervals with every bar traceable to exact member rows.",
+      "rejected_alternatives": [
+        {
+          "chart": "bar_chart_unordered",
+          "reason": "Unbinned categorical bars cannot represent continuous measurement intervals."
+        }
+      ]
+    },
+    "trend": {
+      "intents": ["trend", "time_series", "series", "trajectory", "kinetics"],
+      "requirements": "Ordered numeric or date/time x-axis vs continuous numeric y, optionally grouped by series.",
+      "rationale": "Preserves exact metric spacing along the ordered x-axis and uses redundant color + marker shape + dash encoding to trace trajectories across series.",
+      "rejected_alternatives": [
+        {
+          "chart": "grouped_bar_chart",
+          "reason": "Categorical bars distort unequal x-axis intervals and obscure slopes/rates of change over time or continuous control variables."
+        }
+      ]
+    },
+    "scatter": {
+      "intents": ["correlation", "relationship", "scatter", "bivariate"],
+      "requirements": "Continuous numeric x vs continuous numeric y, optionally grouped by category.",
+      "rationale": "Maps every observation directly to exact (x, y) position without aggregation loss, revealing linearity, clusters, and outliers.",
+      "rejected_alternatives": [
+        {
+          "chart": "dual_axis_bar_or_line",
+          "reason": "Dual-axis plots invite arbitrary scale manipulation and cannot express paired bivariate correlation directly."
+        }
+      ]
+    }
+  },
+  "thresholds": {
+    "max_categories_direct": 8,
+    "min_n_for_dispersion": 3,
+    "min_n_for_sd": 2,
+    "allowed_error_bars": ["none", "sd", "se", "ci95", "iqr"],
+    "ambiguous_error_bar_tokens": ["unspecified", "unknown", "auto", "default", "error", "err", "errorbar", "true", "yes"],
+    "non_detect_tokens": ["nd", "n.d.", "bdl", "blq", "<lod", "<loq"],
+    "forbid_unverified_significance": true,
+    "min_font_pt": 5.5,
+    "max_svg_coord_tolerance_pt": 0.35
+  }
+}

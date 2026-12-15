@@ -1,0 +1,84 @@
+{
+  "case_id": "example-synthetic-optics-v1",
+  "example_only": true,
+  "nodes": [
+    {
+      "id": "dark",
+      "label": "记录暗场",
+      "status": "supported",
+      "source": "S1",
+      "kind": "step"
+    },
+    {
+      "id": "ref",
+      "label": "测量参考光",
+      "status": "supported",
+      "source": "S2",
+      "kind": "step"
+    },
+    {
+      "id": "repeat",
+      "label": "复测参考光",
+      "status": "uncertain",
+      "source": "S3",
+      "kind": "step"
+    }
+  ],
+  "edges": [
+    {
+      "id": "link2",
+      "from": "dark",
+      "to": "ref",
+      "status": "supported",
+      "source": "R2",
+      "kind": "next"
+    },
+    {
+      "id": "link3",
+      "from": "ref",
+      "to": "repeat",
+      "status": "uncertain",
+      "source": "R3",
+      "kind": "next"
+    }
+  ],
+  "facts": {
+    "S1": {
+      "step": "dark",
+      "status": "supported",
+      "kind": "step",
+      "quote": "记录暗场读数",
+      "locator": "合成示例·光学校准记录 v1 第1条"
+    },
+    "S2": {
+      "step": "ref",
+      "status": "supported",
+      "kind": "step",
+      "quote": "测量参考光强",
+      "locator": "合成示例·光学校准记录 v1 第2条"
+    },
+    "R2": {
+      "from": "dark",
+      "to": "ref",
+      "status": "supported",
+      "kind": "next",
+      "quote": "记录暗场后测量参考光",
+      "locator": "合成示例·光学校准记录 v1 第4条"
+    },
+    "S3": {
+      "step": "repeat",
+      "status": "uncertain",
+      "kind": "step",
+      "quote": "是否复测参考光尚待确认",
+      "locator": "合成示例·光学校准记录 v1 第3条"
+    },
+    "R3": {
+      "from": "ref",
+      "to": "repeat",
+      "status": "uncertain",
+      "kind": "next",
+      "quote": "测量参考光之后是否复测待确认",
+      "locator": "合成示例·光学校准记录 v1 第5条"
+    }
+  }
+}

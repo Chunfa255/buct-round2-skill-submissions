@@ -1,0 +1,261 @@
+{
+  "case_id": "example-synthetic-pathway-v1",
+  "example_only": true,
+  "title": "合成调控机制示意图 (Synthetic Mechanism Example)",
+  "subtitle": "示例数据：演示分区包含、激活/抑制图元区分、图例数据映射与待确认反馈",
+  "categories": {
+    "signal": {
+      "label": "输入信号 (Signal)",
+      "fill": "#eef7fb",
+      "stroke": "#154560",
+      "source": "F_DATA_SIG"
+    },
+    "regulator": {
+      "label": "胞内调控因子 (Regulator)",
+      "fill": "#eef8f2",
+      "stroke": "#2a6f4e",
+      "source": "F_DATA_REG"
+    },
+    "inhibitor": {
+      "label": "抑制剂 (Inhibitor)",
+      "fill": "#fdf1f1",
+      "stroke": "#a62b2b",
+      "source": "F_DATA_INH"
+    }
+  },
+  "data_table": [
+    {
+      "category": "signal",
+      "value": "10",
+      "unit": "nM",
+      "source": "F_DATA_SIG"
+    },
+    {
+      "category": "regulator",
+      "value": "2",
+      "unit": "nodes",
+      "source": "F_DATA_REG"
+    },
+    {
+      "category": "inhibitor",
+      "value": "1.0",
+      "unit": "uM",
+      "source": "F_DATA_INH"
+    }
+  ],
+  "legend": {
+    "title": "图例与数据映射 / Legend & Data Map",
+    "items": [
+      {
+        "category": "signal",
+        "label": "输入信号 (Signal)",
+        "fill": "#eef7fb",
+        "stroke": "#154560",
+        "value": "10",
+        "unit": "nM"
+      },
+      {
+        "category": "regulator",
+        "label": "胞内调控因子 (Regulator)",
+        "fill": "#eef8f2",
+        "stroke": "#2a6f4e",
+        "value": "2",
+        "unit": "nodes"
+      },
+      {
+        "category": "inhibitor",
+        "label": "抑制剂 (Inhibitor)",
+        "fill": "#fdf1f1",
+        "stroke": "#a62b2b",
+        "value": "1.0",
+        "unit": "uM"
+      }
+    ]
+  },
+  "groups": [
+    {
+      "id": "grp_cytoplasm",
+      "label": "胞内区室 (Intracellular Module)",
+      "members": ["kinase_k", "inhib_b", "effector_e"],
+      "source": "F_GRP_CYTO",
+      "status": "supported"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "ligand_l",
+      "label": "配体 Ligand-L",
+      "value": "10",
+      "unit": "nM",
+      "kind": "entity",
+      "category": "signal",
+      "row": 0,
+      "col": 0,
+      "source": "F_LIG",
+      "status": "supported"
+    },
+    {
+      "id": "kinase_k",
+      "label": "激酶 Kinase-K",
+      "sublabel": "磷酸化转导",
+      "kind": "entity",
+      "category": "regulator",
+      "row": 1,
+      "col": 0,
+      "source": "F_KIN",
+      "status": "supported"
+    },
+    {
+      "id": "inhib_b",
+      "label": "抑制剂 Comp-B",
+      "value": "1.0",
+      "unit": "uM",
+      "kind": "entity",
+      "category": "inhibitor",
+      "row": 1,
+      "col": 1,
+      "source": "F_INH",
+      "status": "supported"
+    },
+    {
+      "id": "effector_e",
+      "label": "下游效应器 Effector-E",
+      "sublabel": "转录输出",
+      "kind": "process",
+      "category": "regulator",
+      "row": 2,
+      "col": 0,
+      "source": "F_EFF",
+      "status": "supported"
+    }
+  ],
+  "edges": [
+    {
+      "id": "e_act1",
+      "from": "ligand_l",
+      "to": "kinase_k",
+      "relation": "activate",
+      "label": "激活",
+      "source": "F_E1",
+      "status": "supported"
+    },
+    {
+      "id": "e_cat2",
+      "from": "kinase_k",
+      "to": "effector_e",
+      "relation": "catalyze",
+      "label": "催化磷酸化",
+      "source": "F_E2",
+      "status": "supported"
+    },
+    {
+      "id": "e_inh3",
+      "from": "inhib_b",
+      "to": "effector_e",
+      "relation": "inhibit",
+      "label": "抑制",
+      "source": "F_E3",
+      "status": "supported"
+    },
+    {
+      "id": "e_fb4",
+      "from": "effector_e",
+      "to": "kinase_k",
+      "relation": "inhibit",
+      "label": "负反馈抑制",
+      "source": "F_E4",
+      "status": "uncertain"
+    }
+  ],
+  "facts": {
+    "F_DATA_SIG": {
+      "kind": "data",
+      "status": "supported",
+      "locator": "合成示例材料 Table S1 Row 1",
+      "quote": "输入信号配体 Ligand-L 处理浓度为 10 nM。"
+    },
+    "F_DATA_REG": {
+      "kind": "data",
+      "status": "supported",
+      "locator": "合成示例材料 Table S1 Row 2",
+      "quote": "胞内调控因子模块包含 2 nodes（Kinase-K 与 Effector-E）。"
+    },
+    "F_DATA_INH": {
+      "kind": "data",
+      "status": "supported",
+      "locator": "合成示例材料 Table S1 Row 3",
+      "quote": "抑制剂 Comp-B 梯度测试浓度包括 1.0 uM（基线）与 2.5 uM（高剂量）。"
+    },
+    "F_GRP_CYTO": {
+      "kind": "group",
+      "group": "grp_cytoplasm",
+      "status": "supported",
+      "locator": "合成示例材料 Sec 2.1",
+      "quote": "Kinase-K、Comp-B 与 Effector-E 均位于胞内区室 (Intracellular Module) 内。"
+    },
+    "F_LIG": {
+      "kind": "entity",
+      "entity": "ligand_l",
+      "status": "supported",
+      "locator": "合成示例材料 Sec 2.1",
+      "quote": "胞外配体 Ligand-L 在 10 nM 条件下启动信号级联。"
+    },
+    "F_KIN": {
+      "kind": "entity",
+      "entity": "kinase_k",
+      "status": "supported",
+      "locator": "合成示例材料 Sec 2.1",
+      "quote": "胞内激酶 Kinase-K 负责上游信号磷酸化转导。"
+    },
+    "F_INH": {
+      "kind": "entity",
+      "entity": "inhib_b",
+      "status": "supported",
+      "locator": "合成示例材料 Sec 2.2",
+      "quote": "小分子抑制剂 Comp-B 在 1.0 uM 与 2.5 uM 条件下测定抑制效应。"
+    },
+    "F_EFF": {
+      "kind": "entity",
+      "entity": "effector_e",
+      "status": "supported",
+      "locator": "合成示例材料 Sec 2.2",
+      "quote": "下游效应器 Effector-E 介导最终转录输出。"
+    },
+    "F_E1": {
+      "kind": "relation",
+      "from": "ligand_l",
+      "to": "kinase_k",
+      "relation": "activate",
+      "status": "supported",
+      "locator": "合成示例材料 Sec 2.1",
+      "quote": "Ligand-L 结合受体后激活 Kinase-K。"
+    },
+    "F_E2": {
+      "kind": "relation",
+      "from": "kinase_k",
+      "to": "effector_e",
+      "relation": "catalyze",
+      "status": "supported",
+      "locator": "合成示例材料 Sec 2.2",
+      "quote": "Kinase-K 催化磷酸化 Effector-E。"
+    },
+    "F_E3": {
+      "kind": "relation",
+      "from": "inhib_b",
+      "to": "effector_e",
+      "relation": "inhibit",
+      "status": "supported",
+      "locator": "合成示例材料 Sec 2.2",
+      "quote": "Comp-B 直接抑制 Effector-E 活性。"
+    },
+    "F_E4": {
+      "kind": "relation",
+      "from": "effector_e",
+      "to": "kinase_k",
+      "relation": "inhibit",
+      "status": "uncertain",
+      "locator": "合成示例材料 Discussion 3.2",
+      "quote": "Effector-E 是否对 Kinase-K 存在直接负反馈抑制尚待实验确认。"
+    }
+  }
+}
