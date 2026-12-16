@@ -1,0 +1,94 @@
+{
+  "_comment": "ILLUSTRATIVE TEMPLATE ONLY — NOT A FORMAL CASE ANSWER. Replace all fields with verified content from the actual input paper and template.",
+  "example_new_mode": {
+    "mode": "new",
+    "audience": "Research group seminar",
+    "seconds": 180,
+    "max_slides": 4,
+    "exact_slides": 4,
+    "slides": [
+      {
+        "master": 0,
+        "layout": 1,
+        "seconds": 45,
+        "claim": "Replace with one verifiable slide-level claim",
+        "fields": {
+          "0": "Replace with one verifiable slide-level claim",
+          "1": "Short bullet 1 with metric, condition, and unit\nShort bullet 2 citing Table/Figure number"
+        },
+        "notes": "Explain how to read the evidence and what caveat or follow-up question to address without repeating slide text.",
+        "evidence": [
+          {
+            "page": 1,
+            "locator": "Section 1 / Table 1",
+            "quote": "Exact verbatim substring from pages.json page 1"
+          }
+        ],
+        "figures": [
+          {
+            "slot": 2,
+            "kind": "schematic",
+            "evidence_index": 0,
+            "rect_pt": [72, 100, 480, 320]
+          }
+        ]
+      }
+    ]
+  },
+  "example_edit_mode": {
+    "mode": "edit",
+    "audience": "Thesis defense",
+    "seconds": 120,
+    "max_slides": 3,
+    "slides": [
+      {
+        "layout": 1,
+        "seconds": 60,
+        "claim": "Existing or updated verifiable claim",
+        "fields": {
+          "1": "Updated body text only; untouched shapes, pictures, and footers stay intact"
+        },
+        "notes": "State what changed from the starting deck and how to transition to the next slide.",
+        "evidence": [
+          {
+            "page": 1,
+            "locator": "Methods",
+            "quote": "Exact verbatim substring from pages.json page 1"
+          }
+        ]
+      }
+    ]
+  },
+  "example_adapt_mode": {
+    "mode": "adapt",
+    "audience": "Conference talk",
+    "seconds": 120,
+    "max_slides": 2,
+    "slides": [
+      {
+        "source_slide": 1,
+        "master": 0,
+        "layout": 3,
+        "seconds": 60,
+        "claim": "Migrated verifiable claim under target conference template",
+        "carry_over": {
+          "text_map": {"0": "0"},
+          "preserve_pictures": true,
+          "preserve_tables": true,
+          "keep_notes": true
+        },
+        "fields": {
+          "1": "Refined concise evidence points for the new audience"
+        },
+        "notes": "Explain the visual element migrated from the starting deck and its experimental conditions.",
+        "evidence": [
+          {
+            "page": 1,
+            "locator": "Fig. 1",
+            "quote": "Exact verbatim substring from pages.json page 1"
+          }
+        ]
+      }
+    ]
+  }
+}
