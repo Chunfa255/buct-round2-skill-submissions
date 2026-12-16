@@ -1,0 +1,5 @@
+[MINIMAL EXAMPLE SOURCE — NOT A FORMAL BENCHMARK CASE]
+Section 1 (Method): Pilot cohort consists of 12 paired samples evaluated under 5-fold cross-validation.
+Section 2 (Result): Mean classification accuracy reached 83.3% (10/12 samples) vs 66.7% baseline.
+Section 3: Figure 1: Confusion overview for the 12 paired pilot samples.
+Section 4 (Limitation): No external validation cohort; pilot-scale evaluation only.

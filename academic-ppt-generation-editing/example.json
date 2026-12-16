@@ -1,0 +1,46 @@
+{
+  "case_id": "example",
+  "mode": "create",
+  "deck": "template.pptx",
+  "minutes": 2,
+  "audience": "lab",
+  "count": 2,
+  "pages": [
+    {
+      "role": "method",
+      "claim": "Pilot",
+      "slots": {
+        "p0": "Pilot",
+        "p1": "12 paired samples"
+      },
+      "notes": "12 paired samples",
+      "layout": 1,
+      "reason": "example",
+      "sources": [
+        {
+          "file": "source.txt",
+          "locator": "Pilot",
+          "quote": "Pilot: 12 paired samples. Accuracy 83.3%. No external cohort."
+        }
+      ]
+    },
+    {
+      "role": "result",
+      "claim": "Accuracy 83.3%",
+      "slots": {
+        "p0": "Accuracy 83.3%",
+        "p1": "No external cohort"
+      },
+      "notes": "No external cohort",
+      "layout": 1,
+      "reason": "example",
+      "sources": [
+        {
+          "file": "source.txt",
+          "locator": "Pilot",
+          "quote": "Pilot: 12 paired samples. Accuracy 83.3%. No external cohort."
+        }
+      ]
+    }
+  ]
+}

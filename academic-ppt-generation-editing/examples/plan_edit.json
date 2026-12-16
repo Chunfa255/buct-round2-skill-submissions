@@ -1,0 +1,48 @@
+{
+  "case_id": "minimal-text-example",
+  "mode": "edit",
+  "deck": "v1_with_table/deck.pptx",
+  "minutes": 2,
+  "audience": "lab",
+  "count": 2,
+  "pages": [
+    {
+      "role": "method",
+      "claim": "Pilot cohort uses 12 paired samples",
+      "keep": true,
+      "sources": [
+        {
+          "file": "source_minimal.txt",
+          "locator": "Section 1 (Method)",
+          "quote": "Pilot cohort consists of 12 paired samples evaluated under 5-fold cross-validation."
+        },
+        {
+          "file": "source_minimal.txt",
+          "locator": "Section 3 (Figure 1)",
+          "quote": "Figure 1: Confusion overview for the 12 paired pilot samples."
+        }
+      ]
+    },
+    {
+      "role": "result",
+      "claim": "Accuracy reached 83.3% vs 66.7% baseline",
+      "slots": {
+        "p1": "10/12 samples correct; pilot-scale evaluation only.\nNo external validation cohort."
+      },
+      "notes": "Updated emphasis: 83.3% (10/12 samples) beats the 66.7% baseline, but this is pilot-scale evaluation only with no external validation cohort.",
+      "reason": "emphasize pilot-scale limitation on slide 2 without modifying slide 1",
+      "sources": [
+        {
+          "file": "source_minimal.txt",
+          "locator": "Section 2 (Result)",
+          "quote": "Mean classification accuracy reached 83.3% (10/12 samples) vs 66.7% baseline."
+        },
+        {
+          "file": "source_minimal.txt",
+          "locator": "Section 4 (Limitation)",
+          "quote": "No external validation cohort; pilot-scale evaluation only."
+        }
+      ]
+    }
+  ]
+}

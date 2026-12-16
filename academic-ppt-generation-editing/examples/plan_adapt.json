@@ -1,0 +1,64 @@
+{
+  "case_id": "minimal-text-example",
+  "mode": "adapt",
+  "deck": "target_widescreen_template.pptx",
+  "source_deck": "v2_edit/deck.pptx",
+  "drop_sample_slides": true,
+  "minutes": 2,
+  "audience": "lab",
+  "count": 2,
+  "pages": [
+    {
+      "role": "method",
+      "source_slide": 1,
+      "layout": "Two Content",
+      "claim": "Pilot cohort uses 12 paired samples",
+      "slots": {
+        "p0": "Pilot cohort uses 12 paired samples",
+        "p1": "5-fold cross-validation on 12 paired samples.\nFigure 1: Confusion overview for the 12 paired pilot samples."
+      },
+      "preserve_pictures": true,
+      "preserved_picture_box": [5.3, 1.85, 7.2, 4.4],
+      "inherit_notes": true,
+      "reason": "adapt slide 1 into 16:9 target template while preserving original Figure 1",
+      "sources": [
+        {
+          "file": "source_minimal.txt",
+          "locator": "Section 1 (Method)",
+          "quote": "Pilot cohort consists of 12 paired samples evaluated under 5-fold cross-validation."
+        },
+        {
+          "file": "source_minimal.txt",
+          "locator": "Section 3 (Figure 1)",
+          "quote": "Figure 1: Confusion overview for the 12 paired pilot samples."
+        }
+      ]
+    },
+    {
+      "role": "result",
+      "source_slide": 2,
+      "layout": "Two Content",
+      "claim": "Accuracy reached 83.3% vs 66.7% baseline",
+      "slots": {
+        "p0": "Accuracy reached 83.3% vs 66.7% baseline",
+        "p1": "10/12 samples correct; pilot-scale evaluation only.\nNo external validation cohort."
+      },
+      "preserve_tables": true,
+      "preserved_table_box": [5.3, 2.0, 6.8, 2.4],
+      "inherit_notes": true,
+      "reason": "adapt slide 2 into 16:9 target template while preserving original metrics table",
+      "sources": [
+        {
+          "file": "source_minimal.txt",
+          "locator": "Section 2 (Result)",
+          "quote": "Mean classification accuracy reached 83.3% (10/12 samples) vs 66.7% baseline."
+        },
+        {
+          "file": "source_minimal.txt",
+          "locator": "Section 4 (Limitation)",
+          "quote": "No external validation cohort; pilot-scale evaluation only."
+        }
+      ]
+    }
+  ]
+}
