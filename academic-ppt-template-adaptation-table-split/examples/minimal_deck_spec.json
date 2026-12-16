@@ -1,0 +1,104 @@
+{
+  "_note": "ILLUSTRATIVE MINIMAL EXAMPLE ONLY (示意输入，非正式测试案例)",
+  "case_id": "example-minimal-001",
+  "deck_title": "Catalytic CO2 Hydrogenation over Cu-ZnO-Al2O3: Illustrative Seminar Deck",
+  "footer_text": "Illustrative Seminar Example (Non-Official)",
+  "audience": "Graduate research group (10 min)",
+  "duration_minutes": 10,
+  "source_documents": [
+    "example_paper.pdf (illustrative placeholder)"
+  ],
+  "slides": [
+    {
+      "layout_role": "title_cover",
+      "title": "Catalytic CO2 Hydrogenation over Cu-ZnO-Al2O3",
+      "subtitle": "Structure-Activity Mapping and Kinetic Bottlenecks",
+      "meta_line": "Illustrative Example Speaker | Department of Chemical Engineering",
+      "claim": "Cover slide introducing research focus and presentation scope.",
+      "speaker_notes": "Welcome everyone. In this 10-minute talk we review the key structure-activity findings and kinetic limits reported in the study.",
+      "source_evidence": [
+        {
+          "locator": "Title & Abstract, p. 1",
+          "fact": "Study investigates Cu-ZnO-Al2O3 active sites for CO2-to-methanol hydrogenation."
+        }
+      ]
+    },
+    {
+      "layout_role": "title_and_content",
+      "title": "Research Motivation & Problem Statement",
+      "claim": "Selectivity loss via RWGS limits single-pass methanol yield above 260 C.",
+      "bullets": [
+        "CO2 hydrogenation to CH3OH competes with reverse water-gas shift (RWGS).",
+        "Higher reaction temperatures increase conversion but penalize CH3OH selectivity.",
+        "Key question: how does ZnOx overlayer coverage modulate active-site turnover?"
+      ],
+      "speaker_notes": "Transition from industrial relevance to the specific mechanistic question addressed in Section 1.",
+      "source_evidence": [
+        {
+          "locator": "Section 1, p. 1-2",
+          "fact": "RWGS competition reduces CH3OH selectivity at elevated temperature (>260 C)."
+        }
+      ]
+    },
+    {
+      "layout_role": "two_column",
+      "title": "Experimental Setup vs. Kinetic Modeling",
+      "claim": "Operando spectroscopy is paired with microkinetic modeling under matched pressure.",
+      "left_heading": "Operando Characterization",
+      "left_bullets": [
+        "Fixed-bed reactor: 5.0 MPa, 220-280 C, H2/CO2 = 3:1.",
+        "In situ DRIFTS tracks formate (*HCOO) and methoxy (*CH3O) intermediates."
+      ],
+      "right_heading": "Microkinetic Analysis",
+      "right_bullets": [
+        "14-step surface network parameterized with DFT barriers.",
+        "Sensitivity analysis isolates *HCOO hydrogenation as rate-controlling."
+      ],
+      "speaker_notes": "Highlight how both experimental and computational tracks share identical operating conditions.",
+      "source_evidence": [
+        {
+          "locator": "Section 2.1-2.3, p. 3-4",
+          "fact": "Reactor operated at 5.0 MPa, 220-280 C, H2/CO2 = 3:1; 14-step DFT microkinetic model."
+        }
+      ]
+    },
+    {
+      "layout_role": "title_and_content",
+      "title": "Quantitative Performance Comparison (Table 1)",
+      "claim": "Optimal ZnOx promotion raises STY by 38% while holding selectivity above 74%.",
+      "table": {
+        "headers": ["Catalyst", "T (C)", "CO2 Conv. (%)", "CH3OH Sel. (%)", "STY (g/kg/h)"],
+        "rows": [
+          ["Cu/Al2O3 (Ctrl)", "250", "11.2", "61.4", "245"],
+          ["Cu-ZnO-Al2O3 (Opt)", "250", "14.8", "74.6", "338"],
+          ["Cu-ZnO-Al2O3 (High-T)", "280", "19.1", "54.2", "312"]
+        ],
+        "caption": "Table 1 (illustrative): Steady-state catalytic metrics at 5.0 MPa (Section 3.2, p. 6)."
+      },
+      "speaker_notes": "Walk through the tradeoff between 250 C and 280 C before moving to limitations.",
+      "source_evidence": [
+        {
+          "locator": "Section 3.2, Table 1, p. 6",
+          "fact": "Opt catalyst achieves 14.8% conversion, 74.6% selectivity, 338 g/kg/h STY at 250 C."
+        }
+      ]
+    },
+    {
+      "layout_role": "title_and_content",
+      "title": "Limitations & Conclusions",
+      "claim": "Water-induced sintering over 500 h remains the main scale-up bottleneck.",
+      "bullets": [
+        "ZnOx interface promotion improves both activity and selectivity at 250 C.",
+        "Limitation: stability data only covers 120 h; long-term hydrothermal sintering is untested.",
+        "Next step: hydrophobic support modification to mitigate H2O inhibition."
+      ],
+      "speaker_notes": "Close by explicitly noting the 120-hour experimental boundary and future directions.",
+      "source_evidence": [
+        {
+          "locator": "Section 4 & Conclusions, p. 8",
+          "fact": "Stability test limited to 120 h; hydrothermal sintering noted as open limitation."
+        }
+      ]
+    }
+  ]
+}

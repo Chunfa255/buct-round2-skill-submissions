@@ -1,0 +1,38 @@
+{
+  "_note": "ILLUSTRATIVE MINIMAL OUTPUT EXAMPLE ONLY (示意输出，非正式测试案例结果)",
+  "case_id": "example-minimal-001",
+  "overall_status": "completed",
+  "artifacts": {
+    "pptx": "/app/output/presentation.pptx",
+    "template_profile": "/app/work/template_profile.json",
+    "evidence_map": "/app/output/evidence_map.json",
+    "build_report": "/app/output/build_report.json",
+    "verify_report": "/app/output/verify_report.json",
+    "render_report": "/app/output/render_report.json",
+    "rendered_pdf": "/app/output/rendered/presentation.pdf",
+    "rendered_pngs": [
+      "/app/output/rendered/slide-1.png",
+      "/app/output/rendered/slide-2.png",
+      "/app/output/rendered/slide-3.png",
+      "/app/output/rendered/slide-4.png",
+      "/app/output/rendered/slide-5.png"
+    ]
+  },
+  "metrics": {
+    "slide_count": 5,
+    "template_masters": 1,
+    "template_layouts": 5,
+    "build_status": "ok",
+    "build_errors": 0,
+    "build_warnings": 0,
+    "verify_status": "pass",
+    "verify_errors": 0,
+    "verify_warnings": 0,
+    "render_status": "ok",
+    "render_mode": "libreoffice_pdf_and_pdftoppm_png"
+  },
+  "diagnostics": [],
+  "uncertainty": [
+    "Illustrative schema example only; actual metrics come from runtime pipeline execution."
+  ]
+}
