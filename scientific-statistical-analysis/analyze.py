@@ -593,6 +593,7 @@ def clean_paired(rows, cfg, report, out):
             seen_exact.add(row_sig)
 
             pair_buckets.setdefault(pid, {first_label: [], second_label: []})
+            valid_cells = {}
             for lbl, raw_val, miss_flag, inv_flag in (
                 (first_label, s1, 'missing_first_value', 'invalid_first_number'),
                 (second_label, s2, 'missing_second_value', 'invalid_second_number'),
@@ -604,9 +605,14 @@ def clean_paired(rows, cfg, report, out):
                         x = float(raw_val)
                         if not math.isfinite(x):
                             raise ValueError
-                        pair_buckets[pid][lbl].append((entry, x))
+                        valid_cells[lbl] = x
                     except ValueError:
                         entry['flags'].append(inv_flag)
+            if len(valid_cells) == 2:
+                for lbl, x in valid_cells.items():
+                    pair_buckets[pid][lbl].append((entry, x))
+            else:
+                entry['flags'].append('incomplete_wide_row_not_paired')
     else:
         pair_order = cfg['pair_order']
         if not isinstance(pair_order, list) or len(pair_order) != 2 or str(pair_order[0]) == str(pair_order[1]):

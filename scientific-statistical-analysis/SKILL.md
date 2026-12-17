@@ -40,6 +40,7 @@ description: 对独立样本或配对样本的连续测量值做可追溯清洗�
 
     {"case_id":"paired-wide","pair_id":"wafer_id","pair_columns":["before_val","after_val"],"difference_direction":"second_minus_first","technical_replicates":"mean","unit":"m2/g","missing":["NA"],"design":"paired"}
 
+- 宽表每个用于分析的记录须同时包含两侧有效值；不会拿同一 ID 的两条残缺宽表记录跨行拼接。需要跨行按明确 ID 和条件配对时，应按长表格式申报。
 - 差值方向默认 `second_minus_first`（如 `after - before`），绝不按字母序猜测。
 - 同一 `(pair_id, condition)` 存在技术重复时须显式声明 `technical_replicates`（`mean` / `median` / `isolate`），未声明则暂停；技术重复与缺对完整记录在 `paired_audit` 与 `audit.json`。
 
