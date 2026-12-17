@@ -45,7 +45,7 @@ description: 对独立样本或配对样本的连续测量值做可追溯清洗�
 
 ## 4. 只读 SQLite 单表与多表联接粒度保护
 
-SQLite 一律以 `mode=ro&immutable=1`、`PRAGMA trusted_schema=OFF`、`PRAGMA query_only=ON` 只读打开。声明式 `joins` 自动检测右表键重复度与未聚合联接行数；若存在一对多/多对多增行且未声明 `aggregate`，**自动阻断推断**（`status = "undetermined"`，`join_fanout_blocked`）并保留 `sql_evidence`。
+SQLite 一律以 `mode=ro&immutable=1`、`PRAGMA trusted_schema=OFF`、`PRAGMA query_only=ON` 只读打开。声明式 `joins` 自动检测右表键重复度与未聚合联接行数；若存在一对多/多对多增行且未声明 `aggregate`，**自动阻断推断**（`status = "undetermined"`，`join_fanout_blocked`）并保留 `sql_evidence`。独立样本的自定义 `sql_query` 须声明可信的基础样本表 `base_table`；基础样本列和查询输出的 `id` 不同名时声明 `base_unit_key`。筛选与按样本聚合仍可使用，但不可返回未知样本键或让同一样本贡献多行。
 
 ## 5. `run.json.sha256` 原始输入摘要与防冒充校验工具
 
