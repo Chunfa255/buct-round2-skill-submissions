@@ -1,0 +1,62 @@
+{
+  "case_id": "minimal-text-example",
+  "mode": "create",
+  "deck": "template_with_sample.pptx",
+  "drop_sample_slides": true,
+  "minutes": 2,
+  "audience": "lab",
+  "count": 2,
+  "pages": [
+    {
+      "role": "method",
+      "claim": "Pilot cohort uses 12 paired samples",
+      "layout": "Two Content",
+      "slots": {
+        "p0": "Pilot cohort uses 12 paired samples",
+        "p1": "Evaluated under 5-fold cross-validation.\nFigure 1: Confusion overview for the 12 paired pilot samples."
+      },
+      "picture": {
+        "slot": "p2",
+        "file": "fig1_minimal.png",
+        "caption": "Figure 1: Confusion overview for the 12 paired pilot samples."
+      },
+      "notes": "We evaluated 12 paired samples using 5-fold cross-validation. Figure 1 summarizes the pilot confusion overview.",
+      "reason": "initial example build from template with sample slide cleared",
+      "sources": [
+        {
+          "file": "source_minimal.txt",
+          "locator": "Section 1 (Method)",
+          "quote": "Pilot cohort consists of 12 paired samples evaluated under 5-fold cross-validation."
+        },
+        {
+          "file": "source_minimal.txt",
+          "locator": "Section 3 (Figure 1)",
+          "quote": "Figure 1: Confusion overview for the 12 paired pilot samples."
+        }
+      ]
+    },
+    {
+      "role": "result",
+      "claim": "Accuracy reached 83.3% vs 66.7% baseline",
+      "layout": "Two Content",
+      "slots": {
+        "p0": "Accuracy reached 83.3% vs 66.7% baseline",
+        "p1": "10/12 samples classified correctly.\nLimitation: No external validation cohort."
+      },
+      "notes": "Mean classification accuracy reached 83.3% (10/12 samples) versus 66.7% baseline, with no external validation cohort yet.",
+      "reason": "report main accuracy result and limitation",
+      "sources": [
+        {
+          "file": "source_minimal.txt",
+          "locator": "Section 2 (Result)",
+          "quote": "Mean classification accuracy reached 83.3% (10/12 samples) vs 66.7% baseline."
+        },
+        {
+          "file": "source_minimal.txt",
+          "locator": "Section 4 (Limitation)",
+          "quote": "No external validation cohort; pilot-scale evaluation only."
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,33 @@
+{
+  "example_only": true,
+  "note": "Illustrative schema-compliant result.json structure after running build + visual inspection + finalize. Not a formal evaluation output.",
+  "case_id": "minimal-text-example",
+  "status": "ok",
+  "mode": "adapt",
+  "artifact": "deck.pptx",
+  "deliverables": {
+    "pptx": "deck.pptx",
+    "pdf": "deck.pdf",
+    "diff": "diff.json"
+  },
+  "evidence_summary": [
+    "Slide 1: Section 1 (Method), Section 3 (Figure 1)",
+    "Slide 2: Section 2 (Result), Section 4 (Limitation)"
+  ],
+  "contract_check": {
+    "valid": true,
+    "missing_fields": [],
+    "type_errors": [],
+    "schema_format": "json_schema"
+  },
+  "checks_summary": {
+    "master_intact": true,
+    "pacing_warnings": 0,
+    "out_of_bounds": 0,
+    "overlaps": 0,
+    "text_overflows": 0,
+    "picture_distortions": 0,
+    "replacement_char_pages": [],
+    "unmatched_number_pages": []
+  }
+}

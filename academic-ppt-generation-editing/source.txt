@@ -1,0 +1,1 @@
+Pilot: 12 paired samples. Accuracy 83.3%. No external cohort.
