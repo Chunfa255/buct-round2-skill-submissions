@@ -1286,6 +1286,9 @@ def _resolve_input_provenance(args, cfg):
     if not data_resolved.is_file():
         raise FileNotFoundError(f'输入数据文件不存在: {args.data}')
 
+    if input_role == 'adapted' and data_resolved in seen:
+        raise ValueError('已声明 input_role=adapted，但待分析文件也出现在 original_inputs；请提供独立的原始文件路径')
+
     if declared_originals:
         for p in declared_originals:
             if not p.is_file():
