@@ -14,7 +14,7 @@ description: 对独立样本或配对样本的连续测量值做可追溯清洗�
     {"case_id":"synthetic-hardness","id":"specimen","group":"batch","value":"hardness","unit":"HV","missing":["NA"],"design":"independent","multiple_correction":"holm"}
 
 - `multiple_correction` 默认 `"holm"`（Holm-Bonferroni 步降校正），亦支持 `"bonferroni"`。
-- 3 组及以上同时输出总体单因素 ANOVA（`F`、`df`、真实 `p`、`η²`、`ω²`）与两两双侧 Welch 检验。
+- 3 组及以上默认 `omnibus_method: "welch_anova"`，输出总体 Welch ANOVA 的 F、自由度与 p，并保留两两双侧 Welch 检验。工单明确要求经典等方差 ANOVA 时可设 `"classical_anova"`；方差诊断不决定方法。在 Welch 总体检验下，经典平方和 η²、ω² 仅作为描述性指标。
 - 每对比较同时保留**原始真实 `p`**、`p_adjusted`（Holm 或 Bonferroni）、原单位均值差、标准化效应量（`Hedges' g` 与 `Cohen's d`）、单对 95% CI（`ci_95`）与保守族同时置信区间（`1 - 0.05/m`）。
 
 ## 2. 小样本合法极端值的显式预定保留策略（默认暂停，按依据放行）

@@ -977,12 +977,22 @@ def compare_independent(groups, cfg, r):
     if any(d['n'] < 3 or d.get('zero_variance') or not d.get('sd') for d in info.values()):
         notes.append('存在不足三条有效记录或零方差的组（疑似量程饱和或恒定读数），仅作描述，不输出伪推断')
         return
-    lev = stats.levene(*groups.values(), center='median')
-    r['levene_median_p'] = float(lev.pvalue) if np.isfinite(lev.pvalue) else None
+    median_deviations = [np.abs(a - np.median(a)) for a in groups.values()]
+    if all(_is_constant_array(dev) for dev in median_deviations):
+        r['levene_median_p'] = None
+        notes.append('Brown–Forsythe 诊断无法定义（各组绝对中位差的组内方差为零）；该诊断不用于切换总体检验。')
+    else:
+        with np.errstate(divide='ignore', invalid='ignore'):
+            lev = stats.levene(*groups.values(), center='median')
+        r['levene_median_p'] = float(lev.pvalue) if np.isfinite(lev.pvalue) else None
     if not _evaluate_small_sample_gate(list(info.items()), policy, notes, r):
         return
 
-    # Omnibus one-way ANOVA when k >= 3 (strictly guarded for MS_within > 0)
+    # Choose the inferential model a priori, not by thresholding Levene's diagnostic.
+    # Classic between/within effects are retained as descriptive summaries under Welch.
+    omnibus_method = cfg.get('omnibus_method', 'welch_anova')
+    if omnibus_method not in ('welch_anova', 'classical_anova'):
+        raise ValueError('omnibus_method 仅支持 welch_anova 或 classical_anova')
     if len(groups) >= 3:
         all_vals = np.concatenate(list(groups.values()))
         grand_mean = float(all_vals.mean())
@@ -1005,7 +1015,28 @@ def compare_independent(groups, cfg, r):
                 p=p_anova,
                 eta_squared=float(eta_sq),
                 omega_squared=float(omega_sq),
+                effect_size_scope='classical sums of squares; descriptive only under Welch',
             )
+            if omnibus_method == 'welch_anova':
+                counts = np.asarray([len(a) for a in groups.values()], dtype=float)
+                variances = np.asarray([_safe_var(a) for a in groups.values()], dtype=float)
+                means = np.asarray([float(a.mean()) for a in groups.values()], dtype=float)
+                # Standardize before constructing inverse-variance weights so small
+                # but finite measurements do not create enormous unscaled weights.
+                unit_sd = math.sqrt(float(max(variances)))
+                w = counts / (variances / float(max(variances)))
+                w_rel = w / float(w.sum())
+                centered_means = (means - means[0]) / unit_sd
+                y_bar = float(np.dot(w_rel, centered_means))
+                adjustment = float(np.sum((1.0 - w_rel) ** 2 / (counts - 1.0)))
+                k = len(counts)
+                d2 = (k * k - 1) / (3.0 * adjustment)
+                f_w = float(np.dot(w, (centered_means - y_bar) ** 2) / (k - 1))
+                f_w /= 1.0 + 2.0 * (k - 2) * adjustment / (k * k - 1)
+                r['omnibus'].update(method='Welch one-way ANOVA', f=f_w, df2=d2,
+                                      p=float(stats.f.sf(f_w, k - 1, d2)))
+            elif r['levene_median_p'] is not None and r['levene_median_p'] < .05:
+                notes.append('工单指定经典等方差 ANOVA；Brown–Forsythe 诊断提示方差不齐，总体 p 值须谨慎解读。')
 
     m = math.comb(len(groups), 2)
     alpha = 0.05
@@ -1202,8 +1233,9 @@ def _render_report_md(r):
     if r.get('omnibus'):
         ob = r['omnibus']
         lines.append(
-            f"总体单因素方差分析（One-way ANOVA）：F({ob['df1']}, {ob['df2']})={ob['f']:.5g}，"
-            f"真实 p={ob['p']:.6g}，效应量 η²={ob['eta_squared']:.4g}（ω²={ob['omega_squared']:.4g}）。"
+            f"总体单因素方差分析（{ob['method']}）：F({ob['df1']}, {ob['df2']:.8g})={ob['f']:.5g}，"
+            f"真实 p={ob['p']:.6g}，经典平方和效应量 η²={ob['eta_squared']:.4g}（ω²={ob['omega_squared']:.4g}；"
+            "在 Welch 总体检验下只作描述）。"
         )
     if r['results']:
         if r['rules'].get('design') == 'paired':
