@@ -53,7 +53,7 @@ def _is_constant_array(arr, ref_scale=None):
     scale = float(np.max(np.abs(arr)))
     if ref_scale is not None:
         scale = max(scale, float(ref_scale))
-    return ptp <= 1e-12 * scale
+    return ptp <= (4.0 * np.finfo(float).eps) * scale
 
 
 def _safe_sd(arr, ref_scale=None):
@@ -1027,8 +1027,8 @@ def compare_independent(groups, cfg, r):
             return
         u, v = va / na, vb / nb
         se = math.sqrt(u + v)
-        denom_df = (u * u / (na - 1) if u > 0 else 0.0) + (v * v / (nb - 1) if v > 0 else 0.0)
-        df = ((u + v) ** 2) / denom_df
+        share_u, share_v = u / (u + v), v / (u + v)
+        df = 1.0 / (share_u ** 2 / (na - 1) + share_v ** 2 / (nb - 1))
         delta = float(a.mean() - b.mean())
         t_val = delta / se
         p_raw = float(2.0 * stats.t.sf(abs(t_val), df))
