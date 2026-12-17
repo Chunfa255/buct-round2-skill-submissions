@@ -794,25 +794,87 @@ def _infer_default_layout_role(s_spec: Dict[str, Any], s_idx: int) -> str:
     return "title_and_content"
 
 
+def _is_layout_locked(s_spec: Dict[str, Any], limits: Optional[List[Dict[str, Any]]] = None) -> bool:
+    keys = ("layout_locked", "fixed_layout", "locked_layout")
+    if any(bool(s_spec.get(k)) for k in keys):
+        return True
+    if limits:
+        return any(bool(opt.get(k)) for opt in limits for k in keys)
+    return False
+
+
 def _select_layout(
     layouts: List[Dict[str, Any]],
     requested_role: str,
     requested_name: Optional[str],
     slide_index: int,
     diagnostics: List[Dict[str, Any]],
+    layout_locked: bool = False,
+    uncertainty: Optional[List[str]] = None,
 ) -> Tuple[Dict[str, Any], bool]:
-    """Select the best real template slideLayout; emit explicit diagnostic on fallback."""
+    """Select the best real template slideLayout; enforce exact match when layout_locked=True."""
     if requested_name:
+        req_clean = requested_name.strip()
         for lay in layouts:
-            if lay["name"].strip().lower() == requested_name.strip().lower():
+            if lay["name"].strip() == req_clean:
                 return lay, False
-        for lay in layouts:
-            if requested_name.strip().lower() in lay["name"].strip().lower():
-                return lay, False
+        if not layout_locked:
+            for lay in layouts:
+                if lay["name"].strip().lower() == req_clean.lower():
+                    return lay, False
+            for lay in layouts:
+                if req_clean.lower() in lay["name"].strip().lower():
+                    return lay, False
+        else:
+            # Strict exact match required when layout is locked
+            chosen = next((lay for lay in layouts if lay["inferred_role"] == requested_role), layouts[0])
+            msg = (
+                f"Slide {slide_index}: layout_locked is enabled and exact layout_name '{requested_name}' "
+                f"does not exist in template (available: {[l['name'] for l in layouts]})."
+            )
+            diagnostics.append(
+                {
+                    "code": "LOCKED_LAYOUT_NOT_FOUND",
+                    "severity": "error",
+                    "slide_index": slide_index,
+                    "requested_role": requested_role,
+                    "requested_name": requested_name,
+                    "selected_layout_part": chosen["part"],
+                    "selected_layout_name": chosen["name"],
+                    "selected_layout_role": chosen["inferred_role"],
+                    "message": msg,
+                }
+            )
+            if uncertainty is not None:
+                uncertainty.append(msg)
+            return chosen, True
 
     for lay in layouts:
         if lay["inferred_role"] == requested_role:
             return lay, False
+
+    if layout_locked:
+        chosen = layouts[0]
+        msg = (
+            f"Slide {slide_index}: layout_locked is enabled and requested layout role '{requested_role}' "
+            f"does not exist in template."
+        )
+        diagnostics.append(
+            {
+                "code": "LOCKED_LAYOUT_NOT_FOUND",
+                "severity": "error",
+                "slide_index": slide_index,
+                "requested_role": requested_role,
+                "requested_name": requested_name,
+                "selected_layout_part": chosen["part"],
+                "selected_layout_name": chosen["name"],
+                "selected_layout_role": chosen["inferred_role"],
+                "message": msg,
+            }
+        )
+        if uncertainty is not None:
+            uncertainty.append(msg)
+        return chosen, True
 
     # Ordered fallback chains by requested role
     fallback_chains = {
@@ -913,6 +975,43 @@ def _split_locked(options):
                                             "layout_locked", "fixed_layout", "locked_layout")))
 
 
+def _estimate_caption_reservation(
+    caption: str,
+    box_cx_emu: int,
+    font_pt: float = 10.5,
+) -> Tuple[int, int]:
+    """Compute wrapped caption box height and gap (in EMU) shared by pagination and placement."""
+    cap_text = str(caption or "").strip()
+    if not cap_text:
+        return 0, 0
+    # Account for textbox lIns + rIns (182880 EMU) and conservative italic/substitution width margin.
+    usable_w_pt = max((box_cx_emu - 182880) / float(EMU_PER_PT), 24.0) * 0.90
+    lines = estimate_paragraph_lines(cap_text, usable_w_pt, font_pt)
+    line_h_pt = font_pt * 1.30
+    # Top/bottom insets (91440 EMU) + safety margin so wrapped lines never intrude into footer/page number.
+    cap_h_emu = int(round(lines * line_h_pt * EMU_PER_PT)) + 91440 + int(round(0.08 * EMU_PER_INCH))
+    cap_h_emu = max(int(round(0.36 * EMU_PER_INCH)), cap_h_emu)
+    cap_gap_emu = int(round(0.06 * EMU_PER_INCH))
+    return cap_h_emu, cap_gap_emu
+
+
+def _extract_slide_count_constraints(limits: List[Dict[str, Any]]) -> Tuple[List[Tuple[str, int]], List[int]]:
+    """Return (exact_constraints[(key, value)], max_constraints[value]) from spec/constraints."""
+    exact_list: List[Tuple[str, int]] = []
+    max_list: List[int] = []
+    for opt in limits:
+        if not isinstance(opt, dict):
+            continue
+        for k in ("fixed_slide_count", "slide_count", "exact_slides"):
+            val = opt.get(k)
+            if val is not None and not isinstance(val, bool):
+                exact_list.append((k, int(val)))
+        mv = opt.get("max_slides")
+        if mv is not None and not isinstance(mv, bool):
+            max_list.append(int(mv))
+    return exact_list, max_list
+
+
 def _table_chunks(slide, layout, cx, cy):
     """Paginate only standalone tables and tables paired with one body block."""
     table = slide["table"]
@@ -926,7 +1025,10 @@ def _table_chunks(slide, layout, cx, cy):
     width = box["cx"]
     if slide.get("bullets"):
         width = (width - min(round(.25 * EMU_PER_INCH), box["cy"] // 5)) // 2
-    height = box["cy"] - (round(.42 * EMU_PER_INCH) if str(table.get("caption", "")).strip() else 0)
+    cap_h, cap_gap = _estimate_caption_reservation(str(table.get("caption", "")), width, font_pt=10.5)
+    height = box["cy"] - cap_h - cap_gap
+    if height < int(round(0.50 * EMU_PER_INCH)):
+        return []
     headers = [str(v) for v in table.get("headers", [])]
 
     def fits(group):
@@ -1124,11 +1226,57 @@ def build_deck(
     raw_slides = spec.get("slides", [])
     constraints = spec.get("constraints") or {}
     limits = [spec] + ([constraints] if isinstance(constraints, dict) else [])
+    exact_constraints, max_constraints = _extract_slide_count_constraints(limits)
+
+    # 1. Pre-split (initial) slide count constraint checks
+    recorded_count_errors: set[str] = set()
+    if len({val for _, val in exact_constraints}) > 1:
+        msg = f"Conflicting exact slide count constraints: {exact_constraints}"
+        diagnostics.append({"code": "SLIDE_COUNT_CONSTRAINT_CONFLICT", "severity": "error", "stage": "initial", "message": msg})
+        uncertainty.append(msg)
+        recorded_count_errors.add(msg)
+    for key, target in exact_constraints:
+        if target <= 0:
+            msg = f"Invalid slide count constraint {key}={target} (must be >= 1)."
+            diagnostics.append({"code": "SLIDE_COUNT_CONSTRAINT_VIOLATION", "severity": "error", "stage": "initial", "constraint": key, "expected": target, "actual": len(raw_slides), "message": msg})
+            uncertainty.append(msg)
+            recorded_count_errors.add(msg)
+        elif len(raw_slides) != target:
+            msg = f"Initial slide count ({len(raw_slides)}) conflicts with {key}={target}."
+            diagnostics.append({"code": "SLIDE_COUNT_CONSTRAINT_VIOLATION", "severity": "error", "stage": "initial", "constraint": key, "expected": target, "actual": len(raw_slides), "message": msg})
+            uncertainty.append(msg)
+            recorded_count_errors.add(msg)
+        for max_lim in max_constraints:
+            if target > max_lim:
+                msg = f"Conflicting constraints: {key}={target} exceeds max_slides={max_lim}."
+                if msg not in recorded_count_errors:
+                    diagnostics.append({"code": "SLIDE_COUNT_CONSTRAINT_CONFLICT", "severity": "error", "stage": "initial", "message": msg})
+                    uncertainty.append(msg)
+                    recorded_count_errors.add(msg)
+    for max_lim in max_constraints:
+        if len(raw_slides) > max_lim:
+            msg = f"Initial slide count ({len(raw_slides)}) exceeds max_slides={max_lim}."
+            diagnostics.append({"code": "SLIDE_COUNT_CONSTRAINT_VIOLATION", "severity": "error", "stage": "initial", "constraint": "max_slides", "max_slides": max_lim, "actual": len(raw_slides), "message": msg})
+            uncertainty.append(msg)
+            recorded_count_errors.add(msg)
+
     enabled = auto_split and not any(_split_locked(opt) for opt in limits)
     slides_spec, split_events = _preprocess_auto_split(raw_slides, template_profile, auto_split=enabled)
-    if split_events and any(opt.get("max_slides") is not None and
-                            len(slides_spec) > int(opt["max_slides"]) for opt in limits):
+    if split_events and any(len(slides_spec) > max_lim for max_lim in max_constraints):
         slides_spec, split_events = raw_slides, []
+
+    # 2. Post-split (final) slide count constraint checks (independent of initial check)
+    for key, target in exact_constraints:
+        if target > 0 and len(slides_spec) != target:
+            msg = f"Final slide count ({len(slides_spec)}) does not match required {key}={target}."
+            diagnostics.append({"code": "SLIDE_COUNT_CONSTRAINT_VIOLATION", "severity": "error", "stage": "final", "constraint": key, "expected": target, "actual": len(slides_spec), "message": msg})
+            uncertainty.append(msg)
+    for max_lim in max_constraints:
+        if len(slides_spec) > max_lim:
+            msg = f"Final slide count ({len(slides_spec)}) exceeds max_slides={max_lim}."
+            diagnostics.append({"code": "SLIDE_COUNT_CONSTRAINT_VIOLATION", "severity": "error", "stage": "final", "constraint": "max_slides", "max_slides": max_lim, "actual": len(slides_spec), "message": msg})
+            uncertainty.append(msg)
+
     # A continuation must not shift implicit source chart indices downstream.
     original_indices = {id(slide): i for i, slide in enumerate(raw_slides, 1)}
     diagnostics.extend(split_events)
@@ -1267,7 +1415,16 @@ def build_deck(
         for s_idx, s_spec in enumerate(slides_spec, start=1):
             req_role = _infer_default_layout_role(s_spec, s_idx)
             req_name = s_spec.get("layout_name")
-            layout, used_fallback_layout = _select_layout(layouts, req_role, req_name, s_idx, diagnostics)
+            locked_flag = _is_layout_locked(s_spec, limits)
+            layout, used_fallback_layout = _select_layout(
+                layouts,
+                req_role,
+                req_name,
+                s_idx,
+                diagnostics,
+                layout_locked=locked_flag,
+                uncertainty=uncertainty,
+            )
             eff_role = layout["inferred_role"] if (req_name and not s_spec.get("layout_role")) else req_role
             ph_groups = _find_placeholders_by_role(layout)
             margin_x = int(round(slide_cx * 0.06))
@@ -1969,8 +2126,7 @@ def build_deck(
                 headers = [str(h) for h in tbl_payload.get("headers", [])]
                 data = [[str(c) for c in r] for r in tbl_payload.get("rows", [])]
                 caption = str(tbl_payload.get("caption", "")).strip()
-                cap_h = int(round(0.36 * EMU_PER_INCH)) if caption else 0
-                cap_gap = int(round(0.06 * EMU_PER_INCH)) if caption else 0
+                cap_h, cap_gap = _estimate_caption_reservation(caption, container_box["cx"], font_pt=10.5)
                 avail_tbl_cy = max(int(round(0.50 * EMU_PER_INCH)), container_box["cy"] - cap_h - cap_gap)
 
                 plan = _plan_table_geometry(headers, data, container_box["cx"], avail_tbl_cy)
@@ -2526,20 +2682,80 @@ def build_deck(
 
         new_parts["ppt/presentation.xml"] = _xml_bytes(pres_root)
         new_parts["ppt/_rels/presentation.xml.rels"] = _build_rels_xml(pres_rels)
-        new_parts["[Content_Types].xml"] = _xml_bytes(ct_root)
 
-        # Write output PPTX preserving all template masters/layouts/themes/props
+        # Assemble candidate package (excluding replaced slides/notesSlides) and prune unreachable template parts
+        candidate_parts: Dict[str, bytes] = {}
+        template_infolist: Dict[str, zipfile.ZipInfo] = {}
+        for item in zf_in.infolist():
+            name = item.filename
+            if name.startswith("ppt/slides/") or name.startswith("ppt/notesSlides/"):
+                continue
+            template_infolist[name] = item
+            if name not in new_parts:
+                candidate_parts[name] = zf_in.read(name)
+        for part_name, part_bytes in new_parts.items():
+            candidate_parts[part_name] = part_bytes
+
+        # Reachability traversal from package roots (_rels/.rels -> presentation.xml -> masters/layouts/themes/slides/charts/embeddings)
+        reachable: set[str] = {"[Content_Types].xml"}
+        visited_parts: set[str] = set()
+        queue: List[str] = [""]
+        if "ppt/presentation.xml" in candidate_parts:
+            queue.append("ppt/presentation.xml")
+
+        while queue:
+            cur = queue.pop(0)
+            if cur in visited_parts:
+                continue
+            visited_parts.add(cur)
+            if cur and cur in candidate_parts:
+                reachable.add(cur)
+            rp = rels_path_for(cur)
+            if rp in candidate_parts:
+                reachable.add(rp)
+                try:
+                    rels_entries = parse_rels_bytes(candidate_parts[rp])
+                except Exception:
+                    rels_entries = []
+                for r in rels_entries:
+                    if r.get("target_mode") == "External":
+                        continue
+                    raw_tgt = (r.get("target") or "").split("#", 1)[0]
+                    if not raw_tgt:
+                        continue
+                    tgt = resolve_target(cur, raw_tgt)
+                    if tgt in candidate_parts and tgt not in visited_parts:
+                        queue.append(tgt)
+
+        # Prune [Content_Types].xml overrides & unused workbook/chart defaults for unreachable parts
+        for ov in list(ct_root):
+            if ov.tag.endswith("Override"):
+                pn = ov.attrib.get("PartName", "").lstrip("/")
+                if pn and pn not in reachable:
+                    ct_root.remove(ov)
+        reachable_exts = {
+            posixpath.splitext(p)[1].lstrip(".").lower()
+            for p in reachable
+            if "." in posixpath.basename(p)
+        }
+        for el in list(ct_root):
+            if el.tag.endswith("Default"):
+                ext_val = el.attrib.get("Extension", "").lower()
+                if ext_val in ("xlsx", "xls", "bin") and ext_val not in reachable_exts:
+                    ct_root.remove(el)
+
+        candidate_parts["[Content_Types].xml"] = _xml_bytes(ct_root)
+
+        # Write output PPTX containing only reachable parts (preserving valid master/layout/theme relationships)
         output_path.parent.mkdir(parents=True, exist_ok=True)
         with zipfile.ZipFile(output_path, "w", compression=zipfile.ZIP_DEFLATED) as zf_out:
-            for item in zf_in.infolist():
-                name = item.filename
-                if name.startswith("ppt/slides/") or name.startswith("ppt/notesSlides/"):
-                    continue
-                if name in new_parts:
-                    continue
-                zf_out.writestr(item, zf_in.read(name))
-            for part_name in sorted(new_parts.keys()):
-                zf_out.writestr(part_name, new_parts[part_name])
+            for part_name in sorted(reachable):
+                if part_name in new_parts or part_name == "[Content_Types].xml":
+                    zf_out.writestr(part_name, candidate_parts[part_name])
+                elif part_name in template_infolist:
+                    zf_out.writestr(template_infolist[part_name], candidate_parts[part_name])
+                elif part_name in candidate_parts:
+                    zf_out.writestr(part_name, candidate_parts[part_name])
 
     err_count = sum(1 for d in diagnostics if d.get("severity") == "error")
     warn_count = sum(1 for d in diagnostics if d.get("severity") == "warning")

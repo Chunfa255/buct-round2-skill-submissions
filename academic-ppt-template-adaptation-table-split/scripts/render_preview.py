@@ -702,8 +702,11 @@ def render_pptx(
 
     soffice = _find_soffice()
     if soffice:
-        with tempfile.TemporaryDirectory(prefix="lo_profile_") as prof_dir:
+        with tempfile.TemporaryDirectory(prefix="lo_profile_") as prof_dir, tempfile.TemporaryDirectory(
+            prefix="render_stage_"
+        ) as stage_dir_str:
             prof_path = Path(prof_dir)
+            stage_dir = Path(stage_dir_str)
             probe_cps = [ord(c) for c in cjk_info["unique_cjk_ideographs"][:16]]
             lo_env, fc_meta = _prepare_fontconfig_env(
                 prof_dir=prof_path,
@@ -721,67 +724,134 @@ def render_pptx(
                 "--convert-to",
                 "pdf",
                 "--outdir",
-                str(out_dir),
+                str(stage_dir),
                 str(pptx_path),
             ]
             res = _run_cmd(cmd, timeout=180, env=lo_env)
             report["commands_run"].append(res)
-            pdf_cand = out_dir / f"{pptx_path.stem}.pdf"
-            if res["returncode"] == 0 and pdf_cand.exists() and pdf_cand.stat().st_size > 0:
-                report["pdf_path"] = str(pdf_cand)
-                report["render_mode"] = "libreoffice_pdf"
-                report["render_status"] = "pdf_only"
+            stage_pdf = stage_dir / f"{pptx_path.stem}.pdf"
+            if res["returncode"] == 0 and stage_pdf.exists() and stage_pdf.stat().st_size > 0:
+                consistency_errors: List[str] = []
 
                 # Inspect PDF page count & fonts if poppler tools exist
                 pdfinfo = shutil.which("pdfinfo")
                 if pdfinfo:
-                    pi = _run_cmd([pdfinfo, str(pdf_cand)], timeout=30)
+                    pi = _run_cmd([pdfinfo, str(stage_pdf)], timeout=30)
                     report["commands_run"].append(pi)
-                    m = re.search(r"Pages:\s+(\d+)", pi["stdout"])
-                    if m:
-                        report["pdf_page_count"] = int(m.group(1))
-                        if expected_slides is not None and report["pdf_page_count"] != expected_slides:
-                            report["warnings"].append(
-                                f"PDF page count ({report['pdf_page_count']}) != expected slide count ({expected_slides})"
-                            )
+                    if pi["returncode"] != 0:
+                        consistency_errors.append(f"pdfinfo exited with rc={pi['returncode']}")
+                    else:
+                        m = re.search(r"Pages:\s+(\d+)", pi["stdout"])
+                        if m:
+                            report["pdf_page_count"] = int(m.group(1))
+                        else:
+                            consistency_errors.append("pdfinfo output did not contain page count")
+
+                if (
+                    expected_slides is not None
+                    and report["pdf_page_count"] is not None
+                    and report["pdf_page_count"] != expected_slides
+                ):
+                    consistency_errors.append(
+                        f"PDF page count ({report['pdf_page_count']}) != expected slide count ({expected_slides})"
+                    )
 
                 pdffonts = shutil.which("pdffonts")
                 if pdffonts:
-                    pf = _run_cmd([pdffonts, str(pdf_cand)], timeout=30)
+                    pf = _run_cmd([pdffonts, str(stage_pdf)], timeout=30)
                     report["commands_run"].append(pf)
                     if pf["returncode"] == 0:
                         lines = [ln for ln in pf["stdout"].splitlines()[2:] if ln.strip()]
                         report["pdf_fonts"] = lines
 
                 # Audit PDF embedded fonts, ToUnicode CJK coverage, and glyph outlines
-                pdf_audit = _audit_pdf_fonts_and_cjk(pdf_cand, cjk_info["unique_cjk_ideographs"])
+                pdf_audit = _audit_pdf_fonts_and_cjk(stage_pdf, cjk_info["unique_cjk_ideographs"])
                 report["pdf_embedded_fonts"] = pdf_audit["pdf_embedded_fonts"]
                 report["cjk_audit"] = pdf_audit["cjk_audit"]
                 if not report["pdf_fonts"] and pdf_audit["pdf_embedded_fonts"]:
                     report["pdf_fonts"] = list(pdf_audit["pdf_embedded_fonts"])
 
-                # Render per-slide PNGs via pdftoppm
+                # Render per-slide PNGs via pdftoppm inside isolated stage_dir
                 pdftoppm = shutil.which("pdftoppm")
+                staged_valid_pngs: List[Tuple[int, Path]] = []
                 if pdftoppm:
-                    prefix = out_dir / "slide"
-                    pr = _run_cmd([pdftoppm, "-png", "-r", str(dpi), str(pdf_cand), str(prefix)], timeout=180)
+                    prefix = stage_dir / "slide"
+                    pr = _run_cmd([pdftoppm, "-png", "-r", str(dpi), str(stage_pdf), str(prefix)], timeout=180)
                     report["commands_run"].append(pr)
-                    pngs = sorted(out_dir.glob("slide-*.png"))
-                    valid_pngs = []
-                    for p in pngs:
-                        insp = inspect_image_bytes(p.read_bytes(), p.name)
-                        if insp["valid"]:
-                            valid_pngs.append(str(p))
-                    report["png_paths"] = valid_pngs
-                    if valid_pngs:
-                        report["render_mode"] = "libreoffice_pdf_and_pdftoppm_png"
-                        report["render_status"] = "ok"
-                        if expected_slides is not None and len(valid_pngs) != expected_slides:
-                            report["warnings"].append(
-                                f"Rendered PNG count ({len(valid_pngs)}) != expected slide count ({expected_slides})"
+                    if pr["returncode"] != 0:
+                        consistency_errors.append(
+                            f"pdftoppm failed (rc={pr['returncode']}): {pr['stderr'] or pr['stdout']}"
+                        )
+                    else:
+                        matched_pngs: List[Tuple[int, Path]] = []
+                        for p in stage_dir.iterdir():
+                            if not p.is_file():
+                                continue
+                            m_num = re.fullmatch(r"slide-(\d+)\.png", p.name)
+                            if m_num:
+                                matched_pngs.append((int(m_num.group(1)), p))
+                        matched_pngs.sort(key=lambda item: item[0])
+
+                        page_nums = [num for num, _ in matched_pngs]
+                        if not matched_pngs:
+                            consistency_errors.append("pdftoppm produced zero slide-*.png files")
+                        elif page_nums != list(range(1, len(page_nums) + 1)):
+                            consistency_errors.append(
+                                f"Rendered PNG page numbers are not sequential 1..N: {page_nums}"
                             )
+
+                        for num, p in matched_pngs:
+                            insp = inspect_image_bytes(p.read_bytes(), p.name)
+                            if insp["valid"]:
+                                staged_valid_pngs.append((num, p))
+                            else:
+                                consistency_errors.append(
+                                    f"Rendered PNG {p.name} failed image integrity check ({insp['error']})"
+                                )
+
+                        if report["pdf_page_count"] is not None and len(staged_valid_pngs) != report["pdf_page_count"]:
+                            consistency_errors.append(
+                                f"Rendered PNG count ({len(staged_valid_pngs)}) != PDF page count ({report['pdf_page_count']})"
+                            )
+                        if expected_slides is not None and len(staged_valid_pngs) != expected_slides:
+                            consistency_errors.append(
+                                f"Rendered PNG count ({len(staged_valid_pngs)}) != expected slide count ({expected_slides})"
+                            )
+
+                    if consistency_errors:
+                        report["render_mode"] = "libreoffice_pdf_and_pdftoppm_png"
+                        report["render_status"] = "render_mismatch"
+                        report["warnings"].extend(consistency_errors)
+                        return report
+
+                    # Consistency verified: replace only our generated preview artifacts without touching unrelated user files
+                    dst_pdf = out_dir / f"{pptx_path.stem}.pdf"
+                    shutil.copy2(stage_pdf, dst_pdf)
+                    for existing in list(out_dir.iterdir()):
+                        if existing.is_file() and re.fullmatch(r"slide-\d+\.png", existing.name):
+                            existing.unlink()
+                    delivered_pngs: List[str] = []
+                    for _num, src_png in staged_valid_pngs:
+                        dst_png = out_dir / src_png.name
+                        shutil.copy2(src_png, dst_png)
+                        delivered_pngs.append(str(dst_png))
+
+                    report["pdf_path"] = str(dst_pdf)
+                    report["png_paths"] = delivered_pngs
+                    report["render_mode"] = "libreoffice_pdf_and_pdftoppm_png"
+                    report["render_status"] = "ok"
                 else:
                     report["warnings"].append("pdftoppm not found; PDF exported but per-slide PNG rasterization skipped.")
+                    if consistency_errors:
+                        report["render_mode"] = "libreoffice_pdf"
+                        report["render_status"] = "render_mismatch"
+                        report["warnings"].extend(consistency_errors)
+                        return report
+                    dst_pdf = out_dir / f"{pptx_path.stem}.pdf"
+                    shutil.copy2(stage_pdf, dst_pdf)
+                    report["pdf_path"] = str(dst_pdf)
+                    report["render_mode"] = "libreoffice_pdf"
+                    report["render_status"] = "pdf_only"
 
                 # Explicit honest degradation if CJK glyphs are missing or blank in exported PDF
                 ca = report["cjk_audit"]
@@ -796,6 +866,7 @@ def render_pptx(
 
                 return report
             else:
+                report["render_status"] = "render_failed"
                 report["warnings"].append(
                     f"LibreOffice PDF conversion failed (rc={res['returncode']}): {res['stderr'] or res['stdout']}"
                 )

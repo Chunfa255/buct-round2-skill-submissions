@@ -13,6 +13,7 @@ import posixpath
 import re
 import struct
 import xml.etree.ElementTree as ET
+import zlib
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -149,16 +150,121 @@ def inspect_image_bytes(data: bytes, filename_hint: str = "") -> Dict[str, objec
     if n == 0:
         return {"valid": False, "format": None, "width": None, "height": None, "error": "empty_file", "bytes": 0}
 
-    # PNG
+    # PNG: full chunk framing, CRC-32, required chunks (IHDR/PLTE/IDAT/IEND), and zlib decode integrity
     if data[:8] == b"\x89PNG\r\n\x1a\n":
-        if n < 24 or data[12:16] != b"IHDR":
-            return {"valid": False, "format": "png", "width": None, "height": None, "error": "truncated_or_missing_ihdr", "bytes": n}
-        w, h = struct.unpack(">II", data[16:24])
-        if w <= 0 or h <= 0 or w > 50000 or h > 50000:
-            return {"valid": False, "format": "png", "width": w, "height": h, "error": "invalid_png_dimensions", "bytes": n}
-        if b"IEND" not in data[-64:]:
-            return {"valid": False, "format": "png", "width": w, "height": h, "error": "truncated_png_missing_iend", "bytes": n}
-        return {"valid": True, "format": "png", "width": w, "height": h, "error": None, "bytes": n}
+        if n < 33:
+            return {"valid": False, "format": "png", "width": None, "height": None, "error": "truncated_png", "bytes": n}
+        pos = 8
+        width = height = None
+        bit_depth = color_type = interlace = None
+        has_ihdr = False
+        has_plte = False
+        has_idat = False
+        has_iend = False
+        idat_chunks: List[bytes] = []
+        valid_color_depths = {
+            0: (1, 2, 4, 8, 16),
+            2: (8, 16),
+            3: (1, 2, 4, 8),
+            4: (8, 16),
+            6: (8, 16),
+        }
+        channels_by_color = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}
+
+        while pos < n:
+            if pos + 12 > n:
+                return {"valid": False, "format": "png", "width": width, "height": height, "error": "truncated_png_chunk_header", "bytes": n}
+            chunk_len = struct.unpack(">I", data[pos : pos + 4])[0]
+            chunk_type = data[pos + 4 : pos + 8]
+            data_start = pos + 8
+            data_end = data_start + chunk_len
+            crc_end = data_end + 4
+            if crc_end > n:
+                return {"valid": False, "format": "png", "width": width, "height": height, "error": f"truncated_png_chunk:{chunk_type.decode('latin1', errors='replace')}", "bytes": n}
+            chunk_data = data[data_start:data_end]
+            stored_crc = struct.unpack(">I", data[data_end:crc_end])[0]
+            calc_crc = zlib.crc32(chunk_type)
+            calc_crc = zlib.crc32(chunk_data, calc_crc) & 0xFFFFFFFF
+            if calc_crc != stored_crc:
+                return {"valid": False, "format": "png", "width": width, "height": height, "error": f"png_crc_mismatch:{chunk_type.decode('latin1', errors='replace')}", "bytes": n}
+
+            if not has_ihdr:
+                if chunk_type != b"IHDR" or chunk_len != 13:
+                    return {"valid": False, "format": "png", "width": None, "height": None, "error": "missing_or_invalid_ihdr", "bytes": n}
+                width, height, bit_depth, color_type, comp_m, filt_m, interlace = struct.unpack(">IIBBBBB", chunk_data)
+                if width <= 0 or height <= 0 or width > 50000 or height > 50000:
+                    return {"valid": False, "format": "png", "width": width, "height": height, "error": "invalid_png_dimensions", "bytes": n}
+                if comp_m != 0 or filt_m != 0 or interlace not in (0, 1):
+                    return {"valid": False, "format": "png", "width": width, "height": height, "error": "invalid_png_ihdr_params", "bytes": n}
+                if color_type not in valid_color_depths or bit_depth not in valid_color_depths[color_type]:
+                    return {"valid": False, "format": "png", "width": width, "height": height, "error": "invalid_png_color_depth", "bytes": n}
+                has_ihdr = True
+            elif chunk_type == b"PLTE":
+                if chunk_len == 0 or chunk_len % 3 != 0 or chunk_len > 768:
+                    return {"valid": False, "format": "png", "width": width, "height": height, "error": "invalid_png_plte", "bytes": n}
+                has_plte = True
+            elif chunk_type == b"IDAT":
+                has_idat = True
+                idat_chunks.append(chunk_data)
+            elif chunk_type == b"IEND":
+                if chunk_len != 0:
+                    return {"valid": False, "format": "png", "width": width, "height": height, "error": "invalid_png_iend_length", "bytes": n}
+                has_iend = True
+                pos = crc_end
+                break
+
+            pos = crc_end
+
+        if not has_ihdr:
+            return {"valid": False, "format": "png", "width": None, "height": None, "error": "missing_png_ihdr", "bytes": n}
+        if color_type == 3 and not has_plte:
+            return {"valid": False, "format": "png", "width": width, "height": height, "error": "missing_png_plte", "bytes": n}
+        if not has_idat or not any(idat_chunks):
+            return {"valid": False, "format": "png", "width": width, "height": height, "error": "missing_png_idat", "bytes": n}
+        if not has_iend:
+            return {"valid": False, "format": "png", "width": width, "height": height, "error": "truncated_png_missing_iend", "bytes": n}
+
+        # Verify zlib stream decompression completeness and expected decoded scanline byte count
+        try:
+            decomp = zlib.decompressobj()
+            raw = decomp.decompress(b"".join(idat_chunks)) + decomp.flush()
+            if not decomp.eof:
+                return {"valid": False, "format": "png", "width": width, "height": height, "error": "truncated_png_zlib_stream", "bytes": n}
+        except zlib.error as exc:
+            return {"valid": False, "format": "png", "width": width, "height": height, "error": f"png_zlib_decode_error:{exc}", "bytes": n}
+
+        channels = channels_by_color[color_type]  # type: ignore[index]
+        if interlace == 0:
+            row_bytes = (width * channels * bit_depth + 7) // 8  # type: ignore[operator]
+            expected_len = height * (1 + row_bytes)  # type: ignore[operator]
+            if len(raw) != expected_len:
+                return {"valid": False, "format": "png", "width": width, "height": height, "error": f"png_decoded_length_mismatch:{len(raw)}!={expected_len}", "bytes": n}
+            # Validate scanline filter type bytes (must be 0..4)
+            stride = 1 + row_bytes
+            for r_i in range(height):  # type: ignore[arg-type]
+                if raw[r_i * stride] > 4:
+                    return {"valid": False, "format": "png", "width": width, "height": height, "error": "invalid_png_filter_type", "bytes": n}
+        else:
+            adam7 = [(0, 8, 0, 8), (4, 8, 0, 8), (0, 4, 4, 8), (2, 4, 0, 4), (0, 2, 2, 4), (1, 2, 0, 2), (0, 1, 1, 2)]
+            expected_len = 0
+            offset = 0
+            for x0, dx, y0, dy in adam7:
+                pw = (width - x0 + dx - 1) // dx if width > x0 else 0  # type: ignore[operator]
+                ph = (height - y0 + dy - 1) // dy if height > y0 else 0  # type: ignore[operator]
+                if pw > 0 and ph > 0:
+                    rb = (pw * channels * bit_depth + 7) // 8  # type: ignore[operator]
+                    stride = 1 + rb
+                    if offset + ph * stride > len(raw):
+                        return {"valid": False, "format": "png", "width": width, "height": height, "error": "png_adam7_decoded_length_mismatch", "bytes": n}
+                    for r_i in range(ph):
+                        if raw[offset + r_i * stride] > 4:
+                            return {"valid": False, "format": "png", "width": width, "height": height, "error": "invalid_png_filter_type", "bytes": n}
+                    offset += ph * stride
+                    expected_len += ph * stride
+            if len(raw) != expected_len:
+                return {"valid": False, "format": "png", "width": width, "height": height, "error": f"png_decoded_length_mismatch:{len(raw)}!={expected_len}", "bytes": n}
+
+        return {"valid": True, "format": "png", "width": width, "height": height, "error": None, "bytes": n}
 
     # JPEG
     if data[:2] == b"\xff\xd8":

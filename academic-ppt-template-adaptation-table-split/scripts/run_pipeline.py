@@ -126,7 +126,7 @@ def run_pipeline(
 
     if verify_rep["status"] == "fail":
         overall_status = "failed_verification"
-    elif build_rep["status"] == "partial_with_errors":
+    elif build_rep["status"] == "partial_with_errors" or render_rep["render_status"] in ("render_failed", "render_mismatch"):
         overall_status = "partial_with_errors"
     elif build_rep["status"] == "partial_with_warnings" or verify_rep["status"] == "pass_with_warnings" or render_rep["render_status"] != "ok":
         overall_status = "partial_with_warnings"
