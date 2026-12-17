@@ -53,7 +53,7 @@ def _is_constant_array(arr, ref_scale=None):
     scale = float(np.max(np.abs(arr)))
     if ref_scale is not None:
         scale = max(scale, float(ref_scale))
-    return ptp <= 1e-12 * scale
+    return ptp <= (4.0 * np.finfo(float).eps) * scale
 
 
 def _safe_sd(arr, ref_scale=None):
@@ -197,6 +197,44 @@ def _read_sqlite_with_grain_protection(src, cfg, report):
                     f'只读 SQL 查询返回 {len(rows)} 行，超过基础表 {base_table} 的 {base_rows} 行（存在关联增行/粒度膨胀），拒绝直接推断。'
                 )
             report['sql_evidence'] = evidence
+            if cfg.get('design') != 'paired':
+                unit_col = cfg['id']
+                base_unit_col = cfg.get('base_unit_key', unit_col)
+                evidence.update(base_unit_key=base_unit_col, output_unit_key=unit_col)
+
+                def block_grain(message):
+                    evidence['grain_verified'] = False
+                    evidence['fanout_prevented'] = False
+                    report['columns'] = names
+                    raise GrainProtectionBlock(message)
+
+                if not base_table or base_unit_col not in {c[1] for c in schemas[base_table]}:
+                    block_grain('独立样本 SQL 查询须声明基础表和有效基础样本键（base_unit_key 或 id）')
+                if names.count(unit_col) != 1:
+                    block_grain('SQL 查询必须唯一输出独立样本键 id')
+                missing = {str(v).strip() for v in cfg.get('missing', [])} | {''}
+                norm = lambda v: '' if v is None else str(v).strip()
+                base_keys = {
+                    norm(raw) for (raw,) in db.execute(
+                        'SELECT ' + _quote_ident(base_unit_col) + ' FROM ' + _quote_ident(base_table))
+                } - missing
+                seen, repeated, unknown = set(), set(), set()
+                idx = names.index(unit_col)
+                for row in rows:
+                    key = norm(row[idx])
+                    if key in missing:
+                        continue  # the cleaner rejects rows with missing IDs
+                    if key in seen:
+                        repeated.add(key)
+                    if key not in base_keys:
+                        unknown.add(key)
+                    seen.add(key)
+                evidence.update(base_distinct_units=len(base_keys), output_distinct_units=len(seen),
+                                repeated_output_units=len(repeated), unknown_output_units=len(unknown))
+                if repeated or unknown:
+                    evidence['fanout_detected'] = bool(repeated)
+                    block_grain(f'SQL 查询未保留独立样本粒度：重复样本键 {len(repeated)} 个，未知样本键 {len(unknown)} 个')
+                evidence['grain_verified'] = True
             return names, rows
 
         # Mode B: Base table (single table or declarative multi-table joins)
@@ -420,7 +458,28 @@ def _read_sqlite_with_grain_protection(src, cfg, report):
         return names, rows
 
 
+from decimal import Decimal, InvalidOperation
+import operator
+
+def numeric_missing(s, missing):
+    if s in missing:
+        return True
+    try:
+        x = Decimal(s)
+    except InvalidOperation:
+        return False
+    for marker in missing:
+        try:
+            if x.is_finite() and x == Decimal(marker):
+                return True
+        except InvalidOperation:
+            pass
+    return False
+
+
 def read_data(src, cfg, report):
+    if cfg.get('sql_query') and cfg.get('where'):
+        raise ValueError('请将过滤条件显式写入 sql_query，不能再叠加 where')
     if _is_sqlite_cfg(cfg):
         names, rows = _read_sqlite_with_grain_protection(src, cfg, report)
     else:
@@ -431,7 +490,26 @@ def read_data(src, cfg, report):
     report['columns'] = names
     if not names or len(set(names)) != len(names) or any(len(row) != len(names) for row in rows):
         raise ValueError('空表、重复列名或行宽不一致')
-    return [dict(zip(names, row)) for row in rows]
+    records = [dict(zip(names, row)) for row in rows]
+    if not _is_sqlite_cfg(cfg) and cfg.get('where'):
+        ops = {'=':operator.eq,'==':operator.eq,'!=':operator.ne,'>':operator.gt,
+               '<':operator.lt,'>=':operator.ge,'<=':operator.le}
+        count = len(records)
+        for clause in cfg['where']:
+            col, val = clause['column'], clause['value']
+            op = ops[clause.get('op','=')]
+            if col not in names or val is None:
+                raise ValueError('过滤字段或比较值无效')
+            def match(row):
+                raw = row[col]
+                if isinstance(val,(int,float)):
+                    if not raw.strip():
+                        return False
+                    return op(Decimal(raw), Decimal(str(int(val) if isinstance(val,bool) else val)))
+                return op(raw,val)
+            records = list(filter(match, records))
+        report['csv_filter'] = dict(before=count, after=len(records), where=cfg['where'])
+    return records
 
 
 def _summarize_series(arr, items=None, ref_scale=None):
@@ -489,7 +567,7 @@ def clean(rows, cfg, report, out):
         bucket.append((entry, row))
         if g in missing:
             entry['flags'].append('missing_group')
-        if s in missing:
+        if numeric_missing(s, missing):
             entry['flags'].append('missing_value')
         else:
             try:
@@ -593,25 +671,33 @@ def clean_paired(rows, cfg, report, out):
             seen_exact.add(row_sig)
 
             pair_buckets.setdefault(pid, {first_label: [], second_label: []})
+            valid_cells = {}
             for lbl, raw_val, miss_flag, inv_flag in (
                 (first_label, s1, 'missing_first_value', 'invalid_first_number'),
                 (second_label, s2, 'missing_second_value', 'invalid_second_number'),
             ):
-                if raw_val in missing:
+                if numeric_missing(raw_val, missing):
                     entry['flags'].append(miss_flag)
                 else:
                     try:
                         x = float(raw_val)
                         if not math.isfinite(x):
                             raise ValueError
-                        pair_buckets[pid][lbl].append((entry, x))
+                        valid_cells[lbl] = x
                     except ValueError:
                         entry['flags'].append(inv_flag)
+            if len(valid_cells) == 2:
+                for lbl, x in valid_cells.items():
+                    pair_buckets[pid][lbl].append((entry, x))
+            else:
+                entry['flags'].append('incomplete_wide_row_not_paired')
     else:
         pair_order = cfg['pair_order']
-        if not isinstance(pair_order, list) or len(pair_order) != 2 or str(pair_order[0]) == str(pair_order[1]):
+        if not isinstance(pair_order, list) or len(pair_order) != 2:
             raise ValueError('pair_order 必须为两个不同条件水平 [基线, 目标]')
         first_label, second_label = str(pair_order[0]).strip(), str(pair_order[1]).strip()
+        if not first_label or not second_label or first_label == second_label:
+            raise ValueError('pair_order 必须为两个不同的非空条件水平 [基线, 目标]')
         group_col = cfg.get('group')
         value_col = cfg.get('value')
         if not group_col or not value_col or len({pair_id_col, group_col, value_col}) != 3:
@@ -647,7 +733,7 @@ def clean_paired(rows, cfg, report, out):
                 entry['flags'].append('missing_group')
             elif cond not in (first_label, second_label):
                 entry['flags'].append('unexpected_condition')
-            if sval in missing:
+            if numeric_missing(sval, missing):
                 entry['flags'].append('missing_value')
             else:
                 try:
@@ -820,7 +906,7 @@ def plot(groups, out, unit):
         f'<svg xmlns="http://www.w3.org/2000/svg" width="800" height="{100 + 60 * len(visible)}">',
         '<rect width="100%" height="100%" fill="white"/>',
         f'<text x="20" y="25">原始纳入值 · {escape(unit)}　橙线为均值</text>',
-        f'<text x="205" y="54">{lo:.5g}</text><text x="740" y="54" text-anchor="end">{hi:.5g}</text>',
+        f'<text x="205" y="54">{lo:.15g}</text><text x="740" y="54" text-anchor="end">{hi:.15g}</text>',
     ]
     for i, (g, a) in enumerate(visible.items()):
         y = 90 + i * 60
@@ -947,7 +1033,7 @@ def _evaluate_small_sample_gate(diag_items, policy, notes, r):
     diag_parts = []
     if iqr_flagged:
         diag_parts.append(
-            'IQR 标记组: ' + '; '.join(f"{g['group']}(n={g['n']}, outliers={g['outliers']}, range=[{g['min']:.5g}, {g['max']:.5g}])" for g in iqr_flagged)
+            'IQR 标记组: ' + '; '.join(f"{g['group']}(n={g['n']}, outliers={g['outliers']}, range=[{g['min']:.15g}, {g['max']:.15g}])" for g in iqr_flagged)
         )
     if shapiro_flagged:
         diag_parts.append(
@@ -977,12 +1063,22 @@ def compare_independent(groups, cfg, r):
     if any(d['n'] < 3 or d.get('zero_variance') or not d.get('sd') for d in info.values()):
         notes.append('存在不足三条有效记录或零方差的组（疑似量程饱和或恒定读数），仅作描述，不输出伪推断')
         return
-    lev = stats.levene(*groups.values(), center='median')
-    r['levene_median_p'] = float(lev.pvalue) if np.isfinite(lev.pvalue) else None
+    median_deviations = [np.abs(a - np.median(a)) for a in groups.values()]
+    if all(_is_constant_array(dev) for dev in median_deviations):
+        r['levene_median_p'] = None
+        notes.append('Brown–Forsythe 诊断无法定义（各组绝对中位差的组内方差为零）；该诊断不用于切换总体检验。')
+    else:
+        with np.errstate(divide='ignore', invalid='ignore'):
+            lev = stats.levene(*groups.values(), center='median')
+        r['levene_median_p'] = float(lev.pvalue) if np.isfinite(lev.pvalue) else None
     if not _evaluate_small_sample_gate(list(info.items()), policy, notes, r):
         return
 
-    # Omnibus one-way ANOVA when k >= 3 (strictly guarded for MS_within > 0)
+    # Choose the inferential model a priori, not by thresholding Levene's diagnostic.
+    # Classic between/within effects are retained as descriptive summaries under Welch.
+    omnibus_method = cfg.get('omnibus_method', 'welch_anova')
+    if omnibus_method not in ('welch_anova', 'classical_anova'):
+        raise ValueError('omnibus_method 仅支持 welch_anova 或 classical_anova')
     if len(groups) >= 3:
         all_vals = np.concatenate(list(groups.values()))
         grand_mean = float(all_vals.mean())
@@ -1005,7 +1101,28 @@ def compare_independent(groups, cfg, r):
                 p=p_anova,
                 eta_squared=float(eta_sq),
                 omega_squared=float(omega_sq),
+                effect_size_scope='classical sums of squares; descriptive only under Welch',
             )
+            if omnibus_method == 'welch_anova':
+                counts = np.asarray([len(a) for a in groups.values()], dtype=float)
+                variances = np.asarray([_safe_var(a) for a in groups.values()], dtype=float)
+                means = np.asarray([float(a.mean()) for a in groups.values()], dtype=float)
+                # Standardize before constructing inverse-variance weights so small
+                # but finite measurements do not create enormous unscaled weights.
+                unit_sd = math.sqrt(float(max(variances)))
+                w = counts / (variances / float(max(variances)))
+                w_rel = w / float(w.sum())
+                centered_means = (means - means[0]) / unit_sd
+                y_bar = float(np.dot(w_rel, centered_means))
+                adjustment = float(np.sum((1.0 - w_rel) ** 2 / (counts - 1.0)))
+                k = len(counts)
+                d2 = (k * k - 1) / (3.0 * adjustment)
+                f_w = float(np.dot(w, (centered_means - y_bar) ** 2) / (k - 1))
+                f_w /= 1.0 + 2.0 * (k - 2) * adjustment / (k * k - 1)
+                r['omnibus'].update(method='Welch one-way ANOVA', f=f_w, df2=d2,
+                                      p=float(stats.f.sf(f_w, k - 1, d2)))
+            elif r['levene_median_p'] is not None and r['levene_median_p'] < .05:
+                notes.append('工单指定经典等方差 ANOVA；Brown–Forsythe 诊断提示方差不齐，总体 p 值须谨慎解读。')
 
     m = math.comb(len(groups), 2)
     alpha = 0.05
@@ -1027,8 +1144,8 @@ def compare_independent(groups, cfg, r):
             return
         u, v = va / na, vb / nb
         se = math.sqrt(u + v)
-        denom_df = (u * u / (na - 1) if u > 0 else 0.0) + (v * v / (nb - 1) if v > 0 else 0.0)
-        df = ((u + v) ** 2) / denom_df
+        share_u, share_v = u / (u + v), v / (u + v)
+        df = 1.0 / (share_u ** 2 / (na - 1) + share_v ** 2 / (nb - 1))
         delta = float(a.mean() - b.mean())
         t_val = delta / se
         p_raw = float(2.0 * stats.t.sf(abs(t_val), df))
@@ -1073,7 +1190,7 @@ def compare_independent(groups, cfg, r):
         g_str = f"，Hedges' g={row['hedges_g']:.4g}" if row['hedges_g'] is not None else ''
         row['interpretation'] = (
             f"{row['left']} 相对 {row['right']} {direction}，"
-            f"均值差 {delta:.5g} {cfg['unit']}{g_str}"
+            f"均值差 {delta:.15g} {cfg['unit']}{g_str}"
         )
         r['results'].append(row)
 
@@ -1147,7 +1264,7 @@ def compare_paired(paired_data, cfg, r):
         ci_95_level=1.0 - alpha,
         ci=[mean_diff - margin_95, mean_diff + margin_95],
         ci_level=1.0 - alpha,
-        interpretation=f'按配对差值 ({diff_formula}) 评估：{direction}，配对均值差 {mean_diff:.5g} {cfg["unit"]}，Cohen\'s d_z={cohens_dz:.4g}{gz_str}',
+        interpretation=f'按配对差值 ({diff_formula}) 评估：{direction}，配对均值差 {mean_diff:.15g} {cfg["unit"]}，Cohen\'s d_z={cohens_dz:.4g}{gz_str}',
     ))
     r['status'] = 'ok'
 
@@ -1202,8 +1319,9 @@ def _render_report_md(r):
     if r.get('omnibus'):
         ob = r['omnibus']
         lines.append(
-            f"总体单因素方差分析（One-way ANOVA）：F({ob['df1']}, {ob['df2']})={ob['f']:.5g}，"
-            f"真实 p={ob['p']:.6g}，效应量 η²={ob['eta_squared']:.4g}（ω²={ob['omega_squared']:.4g}）。"
+            f"总体单因素方差分析（{ob['method']}）：F({ob['df1']}, {ob['df2']:.8g})={ob['f']:.15g}，"
+            f"真实 p={ob['p']:.15g}，经典平方和效应量 η²={ob['eta_squared']:.4g}（ω²={ob['omega_squared']:.4g}；"
+            "在 Welch 总体检验下只作描述）。"
         )
     if r['results']:
         if r['rules'].get('design') == 'paired':
@@ -1211,8 +1329,8 @@ def _render_report_md(r):
             for z in r['results']:
                 l95, h95 = z['ci_95']
                 lines.append(
-                    f"- {z['interpretation']}；真实 p={z['p']:.6g}；"
-                    f"95% CI [{l95:.6g}, {h95:.6g}] {r['unit']}（n_pairs={z['n_pairs']}，df={z['df']}，t={z['t']:.5g}）。"
+                    f"- {z['interpretation']}；真实 p={z['p']:.15g}；"
+                    f"95% CI [{l95:.15g}, {h95:.15g}] {r['unit']}（n_pairs={z['n_pairs']}，df={z['df']}，t={z['t']:.15g}）。"
                 )
         else:
             corr = r.get('multiple_correction', 'holm')
@@ -1230,13 +1348,13 @@ def _render_report_md(r):
                 l95, h95 = z['ci_95']
                 lsim, hsim = z['ci']
                 ci_note = (
-                    f"单对 95% CI [{l95:.6g}, {h95:.6g}]，保守同时区间 [{lsim:.6g}, {hsim:.6g}]"
+                    f"单对 95% CI [{l95:.15g}, {h95:.15g}]，保守同时区间 [{lsim:.15g}, {hsim:.15g}]"
                     if m > 1
-                    else f"95% CI [{l95:.6g}, {h95:.6g}]"
+                    else f"95% CI [{l95:.15g}, {h95:.15g}]"
                 )
                 lines.append(
                     f"- {z['interpretation']}；{ci_note} {r['unit']}；"
-                    f"原始真实 p={z['p']:.6g}，{corr_name} 校正 p={z['p_adjusted']:.6g}（df={z['df']:.4g}，t={z['t']:.5g}）。"
+                    f"原始真实 p={z['p']:.15g}，{corr_name} 校正 p={z['p_adjusted']:.15g}（df={z['df']:.4g}，t={z['t']:.15g}）。"
                 )
     lines.extend(r['uncertainty'])
     return '\n\n'.join(lines) + '\n'
@@ -1285,6 +1403,9 @@ def _resolve_input_provenance(args, cfg):
     data_resolved = args.data.resolve()
     if not data_resolved.is_file():
         raise FileNotFoundError(f'输入数据文件不存在: {args.data}')
+
+    if input_role == 'adapted' and data_resolved in seen:
+        raise ValueError('已声明 input_role=adapted，但待分析文件也出现在 original_inputs；请提供独立的原始文件路径')
 
     if declared_originals:
         for p in declared_originals:

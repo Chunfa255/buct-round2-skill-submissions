@@ -14,7 +14,7 @@ description: 对独立样本或配对样本的连续测量值做可追溯清洗�
     {"case_id":"synthetic-hardness","id":"specimen","group":"batch","value":"hardness","unit":"HV","missing":["NA"],"design":"independent","multiple_correction":"holm"}
 
 - `multiple_correction` 默认 `"holm"`（Holm-Bonferroni 步降校正），亦支持 `"bonferroni"`。
-- 3 组及以上同时输出总体单因素 ANOVA（`F`、`df`、真实 `p`、`η²`、`ω²`）与两两双侧 Welch 检验。
+- 3 组及以上默认 `omnibus_method: "welch_anova"`，输出总体 Welch ANOVA 的 F、自由度与 p，并保留两两双侧 Welch 检验。工单明确要求经典等方差 ANOVA 时可设 `"classical_anova"`；方差诊断不决定方法。在 Welch 总体检验下，经典平方和 η²、ω² 仅作为描述性指标。
 - 每对比较同时保留**原始真实 `p`**、`p_adjusted`（Holm 或 Bonferroni）、原单位均值差、标准化效应量（`Hedges' g` 与 `Cohen's d`）、单对 95% CI（`ci_95`）与保守族同时置信区间（`1 - 0.05/m`）。
 
 ## 2. 小样本合法极端值的显式预定保留策略（默认暂停，按依据放行）
@@ -40,12 +40,13 @@ description: 对独立样本或配对样本的连续测量值做可追溯清洗�
 
     {"case_id":"paired-wide","pair_id":"wafer_id","pair_columns":["before_val","after_val"],"difference_direction":"second_minus_first","technical_replicates":"mean","unit":"m2/g","missing":["NA"],"design":"paired"}
 
+- 宽表每个用于分析的记录须同时包含两侧有效值；不会拿同一 ID 的两条残缺宽表记录跨行拼接。需要跨行按明确 ID 和条件配对时，应按长表格式申报。
 - 差值方向默认 `second_minus_first`（如 `after - before`），绝不按字母序猜测。
 - 同一 `(pair_id, condition)` 存在技术重复时须显式声明 `technical_replicates`（`mean` / `median` / `isolate`），未声明则暂停；技术重复与缺对完整记录在 `paired_audit` 与 `audit.json`。
 
 ## 4. 只读 SQLite 单表与多表联接粒度保护
 
-SQLite 一律以 `mode=ro&immutable=1`、`PRAGMA trusted_schema=OFF`、`PRAGMA query_only=ON` 只读打开。声明式 `joins` 自动检测右表键重复度与未聚合联接行数；若存在一对多/多对多增行且未声明 `aggregate`，**自动阻断推断**（`status = "undetermined"`，`join_fanout_blocked`）并保留 `sql_evidence`。
+SQLite 一律以 `mode=ro&immutable=1`、`PRAGMA trusted_schema=OFF`、`PRAGMA query_only=ON` 只读打开。声明式 `joins` 自动检测右表键重复度与未聚合联接行数；若存在一对多/多对多增行且未声明 `aggregate`，**自动阻断推断**（`status = "undetermined"`，`join_fanout_blocked`）并保留 `sql_evidence`。独立样本的自定义 `sql_query` 须声明可信的基础样本表 `base_table`；基础样本列和查询输出的 `id` 不同名时声明 `base_unit_key`。筛选与按样本聚合仍可使用，但不可返回未知样本键或让同一样本贡献多行。
 
 ## 5. `run.json.sha256` 原始输入摘要与防冒充校验工具
 
@@ -80,3 +81,5 @@ SQLite 一律以 `mode=ro&immutable=1`、`PRAGMA trusted_schema=OFF`、`PRAGMA q
 ### 最终交付状态
 
 按工单与 `output_contract` 独立决定最终 `/app/output/result.json` 的状态，禁止直接复制内部状态。若工单以完整性区分 `complete` 与 `partial`，所有请求且可定义的分析与产物已实际完成并核验时标 `complete`。已披露的 IQR/小样本诊断、合法极端值与精度限制仅是警告，不代表缺项。确有必需分析无法定义或产物未完成，才按工单标 `partial` 或相应状态，逐项说明缺失原因；不能为改变状态虚造分析。保留内部诊断状态与最终映射证据。
+
+CSV 与 SQLite 表支持 where 数组，例如 [{"column":"keep","op":"=","value":1}]，各条件取交集。CSV 数字条件按十进制，文本按字面值。核对数据库列类型，勿把数字编码字段与文本混用。自定义 SQL 在查询内过滤。missing 中数值码对测量值按数值比较，编号和组名保持字符串口径。核查 csv_filter 或 sql_evidence 的筛选前后规模，再核查审计记录。若指定实验单位与行号不同，先按字典汇总至独立单位，并将 id 指向该单位。保留筛选前快照。
