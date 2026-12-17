@@ -197,6 +197,44 @@ def _read_sqlite_with_grain_protection(src, cfg, report):
                     f'只读 SQL 查询返回 {len(rows)} 行，超过基础表 {base_table} 的 {base_rows} 行（存在关联增行/粒度膨胀），拒绝直接推断。'
                 )
             report['sql_evidence'] = evidence
+            if cfg.get('design') != 'paired':
+                unit_col = cfg['id']
+                base_unit_col = cfg.get('base_unit_key', unit_col)
+                evidence.update(base_unit_key=base_unit_col, output_unit_key=unit_col)
+
+                def block_grain(message):
+                    evidence['grain_verified'] = False
+                    evidence['fanout_prevented'] = False
+                    report['columns'] = names
+                    raise GrainProtectionBlock(message)
+
+                if not base_table or base_unit_col not in {c[1] for c in schemas[base_table]}:
+                    block_grain('独立样本 SQL 查询须声明基础表和有效基础样本键（base_unit_key 或 id）')
+                if names.count(unit_col) != 1:
+                    block_grain('SQL 查询必须唯一输出独立样本键 id')
+                missing = {str(v).strip() for v in cfg.get('missing', [])} | {''}
+                norm = lambda v: '' if v is None else str(v).strip()
+                base_keys = {
+                    norm(raw) for (raw,) in db.execute(
+                        'SELECT ' + _quote_ident(base_unit_col) + ' FROM ' + _quote_ident(base_table))
+                } - missing
+                seen, repeated, unknown = set(), set(), set()
+                idx = names.index(unit_col)
+                for row in rows:
+                    key = norm(row[idx])
+                    if key in missing:
+                        continue  # the cleaner rejects rows with missing IDs
+                    if key in seen:
+                        repeated.add(key)
+                    if key not in base_keys:
+                        unknown.add(key)
+                    seen.add(key)
+                evidence.update(base_distinct_units=len(base_keys), output_distinct_units=len(seen),
+                                repeated_output_units=len(repeated), unknown_output_units=len(unknown))
+                if repeated or unknown:
+                    evidence['fanout_detected'] = bool(repeated)
+                    block_grain(f'SQL 查询未保留独立样本粒度：重复样本键 {len(repeated)} 个，未知样本键 {len(unknown)} 个')
+                evidence['grain_verified'] = True
             return names, rows
 
         # Mode B: Base table (single table or declarative multi-table joins)
