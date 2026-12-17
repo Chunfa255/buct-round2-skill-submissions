@@ -279,7 +279,7 @@ def extract_slide_state(sl):
             tables[k] = [
                 [cell.text for cell in row.cells] for row in s.table.rows
             ]
-        elif s.shape_type == MSO_SHAPE_TYPE.PICTURE:
+        elif is_pic(s):
             blob = s.image.blob
             try:
                 with Image.open(io.BytesIO(blob)) as im:
@@ -302,6 +302,7 @@ def extract_slide_state(sl):
         notes = sl.notes_slide.notes_text_frame.text
     return {
         "hash": snapshot(sl),
+        "native": native_state(sl),
         "layout_name": sl.slide_layout.name,
         "slots": slots,
         "tables": tables,
@@ -391,6 +392,8 @@ def diff_slide_states(before_state, after_state, page_num: int, reason: str, sou
         "layout_after": after_state["layout_name"] if after_state else None,
         "slot_diffs": slot_diffs,
         "table_diffs": table_diffs,
+        "native_before": before_state.get("native", []) if before_state else [],
+        "native_after": after_state["native"],
         "picture_diffs": pic_diffs,
         "notes_changed": b_notes != a_notes,
         "notes_before": b_notes,
@@ -541,42 +544,86 @@ def map_rect_between_decks(shape, src_pr: Presentation, dst_pr: Presentation, ds
     return left, top, max(width, int(1.0 * EMU_PER_INCH)), max(height, int(0.8 * EMU_PER_INCH))
 
 
-def copy_table_to_slide(src_table_shape, src_pr: Presentation, dst_pr: Presentation, dst_sl, custom_box=None):
-    src_tbl = src_table_shape.table
-    rows = len(src_tbl.rows)
-    cols = len(src_tbl.columns)
-    if custom_box is not None:
-        check(
-            isinstance(custom_box, list) and len(custom_box) == 4,
-            "preserved_table_box must be [left_in, top_in, width_in, height_in]",
-        )
-        left, top, width, height = [int(v * EMU_PER_INCH) for v in custom_box]
-    else:
-        left, top, width, height = map_rect_between_decks(src_table_shape, src_pr, dst_pr, dst_sl)
-    new_shape = dst_sl.shapes.add_table(rows, cols, left, top, width, height)
-    dst_tbl = new_shape.table
-    total_src_w = sum(c.width for c in src_tbl.columns) or 1
-    for c_idx, col in enumerate(src_tbl.columns):
-        dst_tbl.columns[c_idx].width = max(
-            int(0.4 * EMU_PER_INCH), int(round(width * (col.width / total_src_w)))
-        )
-    for r_idx in range(rows):
-        for c_idx in range(cols):
-            sc = src_tbl.cell(r_idx, c_idx)
-            dc = dst_tbl.cell(r_idx, c_idx)
-            dc.text = sc.text
-            try:
-                sp = sc.text_frame.paragraphs[0]
-                dp = dc.text_frame.paragraphs[0]
-                if sp.runs and dp.runs:
-                    sr, dr = sp.runs[0], dp.runs[0]
-                    if sr.font.bold is not None:
-                        dr.font.bold = sr.font.bold
-                    if sr.font.size is not None:
-                        dr.font.size = sr.font.size
-            except Exception:
-                pass
-    return new_shape
+# Copy editable XML only when all referenced parts can be transferred safely.
+from copy import deepcopy
+from pptx.parts.chart import ChartPart
+from pptx.opc.constants import RELATIONSHIP_TYPE as RT
+from pptx.shapes.shapetree import SlideShapeFactory
+
+def is_pic(s):
+    return etree.QName(s._element).localname == 'pic'
+
+def native_state(sl):
+    records = []
+    for s in sl.shapes:
+        if s.has_table or s.has_chart or not (s.has_text_frame or is_pic(s)):
+            item = dict(key=shape_key(s), name=s.name, xml_sha256=sha_bytes(s._element.xml.encode()))
+            if s.has_table:
+                item["merges"] = [[r, c, cell.span_height, cell.span_width]
+                    for r, row in enumerate(s.table.rows) for c, cell in enumerate(row.cells)
+                    if cell.is_merge_origin]
+            if s.has_chart:
+                part = s.chart.part
+                item["chart_sha256"] = sha_bytes(part.blob)
+                item["parts"] = [sha_bytes(rel.target_part.blob) for rel in part.rels.values()
+                                 if not rel.is_external]
+            records.append(item)
+    return records
+
+def check_source(sl, number):
+    for s in sl.shapes:
+        what = f"source slide {number}, {shape_key(s)} ({s.name})"
+        if etree.QName(s._element).localname=="graphicFrame" and not (s.has_chart or s.has_table):
+            raise ValueError(f"{what}: unsupported native object {s.shape_type}; use edit on original")
+        if is_pic(s):
+            check(s.shape_type in (MSO_SHAPE_TYPE.PICTURE, MSO_SHAPE_TYPE.PLACEHOLDER)
+                  and not s._element.xpath('.//a:blip/@r:link'), f"{what}: unsupported linked media")
+            check(not s._element.xpath('.//a:videoFile|.//a:audioFile'), f"{what}: unsupported media")
+        elif not (s.has_table or s.has_chart or s.shape_type in (
+                MSO_SHAPE_TYPE.TEXT_BOX, MSO_SHAPE_TYPE.PLACEHOLDER, MSO_SHAPE_TYPE.AUTO_SHAPE)):
+            raise ValueError(f"{what}: unsupported native object {s.shape_type}; use edit on original")
+    check(not sl._element.xpath('./p:timing|./p:transition'), f"slide {number}: unsupported timing or transitions")
+
+def copy_frame(s, dst, rect):
+    el = deepcopy(s._element)
+    check(not el.xpath('.//@r:id|.//@r:embed|.//@r:link') or s.has_chart,
+          f"{s.name}: unsupported internal table or shape relationship")
+    if s.has_chart:
+        refs = el.xpath('.//@r:id|.//@r:embed|.//@r:link')
+        check(len(refs)==1, f"{s.name}: unsupported chart relationships")
+        old = s.chart.part
+        links = list(old.rels.values())
+        check(len(links)==1 and not links[0].is_external and links[0].reltype==RT.PACKAGE
+              and str(links[0].target_part.partname).lower().endswith('.xlsx')
+              and not links[0].target_part.rels and old.chart_workbook.xlsx_part is not None,
+              f"{s.name}: unsupported chart, need a single internal XLSX workbook")
+        pkg = dst.part.package
+        part = ChartPart.load(pkg.next_partname(ChartPart.partname_template),old.content_type,pkg,old.blob)
+        ext = part._element.xpath('./c:externalData')[0]
+        from pptx.parts.embeddedpackage import EmbeddedXlsxPart
+        from pptx.oxml.ns import qn
+        xlsx = EmbeddedXlsxPart.new(old.chart_workbook.xlsx_part.blob,pkg)
+        ext.set(qn('r:id'),part.relate_to(xlsx,RT.PACKAGE))
+        el.xpath('.//c:chart')[0].set(qn('r:id'),dst.part.relate_to(part,RT.CHART))
+    for ph in el.xpath('.//p:ph'):
+        ph.getparent().remove(ph)
+    el.xpath('.//p:cNvPr')[0].set('id',str(dst.shapes._next_shape_id))
+    dst.shapes._spTree.insert_element_before(el,'p:extLst')
+    shape = SlideShapeFactory(el,dst.shapes)
+    shape.left,shape.top,shape.width,shape.height = rect
+    return shape
+
+def copy_table_to_slide(src_table_shape, src_pr, dst_pr, dst_sl, custom_box=None):
+    rect = ([int(v*EMU_PER_INCH) for v in custom_box] if custom_box else
+            map_rect_between_decks(src_table_shape,src_pr,dst_pr,dst_sl))
+    check(len(rect)==4 and min(rect[2:])>0, "invalid table box")
+    new = copy_frame(src_table_shape,dst_sl,rect)
+    for seq, attr, size in [(new.table.columns,'width',rect[2]),(new.table.rows,'height',rect[3])]:
+        old = [getattr(x,attr) for x in seq]
+        for x, val in zip(seq,old):
+            setattr(x,attr,max(1,round(val*size/sum(old))))
+    return new
+
 
 
 def insert_picture_spec(pr: Presentation, sl, slots: dict, pic: dict):
@@ -1068,12 +1115,10 @@ def validate_output_contract(contract, result_obj: dict):
                 checked.append(name)
                 req = item.get("required", True)
                 if name not in result_obj or result_obj[name] is None:
-                    if req:
+                    if req is not False:
                         missing.append(name)
-                elif "type" in item and not _check_json_type(result_obj[name], item["type"]):
-                    type_errors.append(
-                        f"{name}: expected {item['type']}, got {type(result_obj[name]).__name__}"
-                    )
+                else:
+                    _validate_schema_node(item, result_obj[name], name, missing, type_errors, checked)
         fmt = "field_specs"
     elif isinstance(contract, dict) and ("properties" in contract or "required" in contract):
         _validate_schema_node(contract, result_obj, "", missing, type_errors, checked)
@@ -1317,6 +1362,14 @@ def build_deck(plan: dict, out: Path, res: dict, case: dict = None, no_render: b
             copied_table_map = {}
             preserved_pic_records = []
             if mode == "adapt" and src_sl_obj is not None:
+                check_source(src_sl_obj,src_slide_num)
+                for obj in src_sl_obj.shapes:
+                    if obj.has_chart or obj.shape_type == MSO_SHAPE_TYPE.AUTO_SHAPE:
+                        rect = map_rect_between_decks(obj,source_pr,pr,sl)
+                        box = row.get('native_boxes',{}).get(shape_key(obj))
+                        if box:
+                            rect = [int(x*EMU_PER_INCH) for x in box]
+                        copy_frame(obj,sl,rect)
                 if row.get("preserve_tables", True):
                     t_idx = 0
                     t_box = row.get("preserved_table_box")
@@ -1327,19 +1380,28 @@ def build_deck(plan: dict, out: Path, res: dict, case: dict = None, no_render: b
                             )
                             copied_table_map[shape_key(src_s)] = new_tbl_shape
                             copied_table_map[f"t{t_idx}"] = new_tbl_shape
-                            copied_table_map[shape_key(new_tbl_shape)] = new_tbl_shape
+
                             t_idx += 1
-                if row.get("preserve_pictures", True) and "picture" not in row:
+                picture = row.get("picture",{})
+                replaced = picture.get("replace_source")
+                originals = [s for s in src_sl_obj.shapes if is_pic(s)]
+                if replaced is not None:
+                    check(row.get("preserve_pictures",True) and replaced in {shape_key(s) for s in originals},
+                          f"page {i+1}: unknown source picture {replaced}")
+                if row.get("preserve_pictures", True):
                     pic_placeholders = [
                         s
                         for s in sl.shapes
-                        if s.is_placeholder
+                        if shape_key(s)!=picture.get("slot") and s.is_placeholder
                         and s.placeholder_format.type == PP_PLACEHOLDER.PICTURE
                         and s.shape_type == MSO_SHAPE_TYPE.PLACEHOLDER
                     ]
                     ph_i = 0
                     p_box = row.get("preserved_picture_box")
-                    for p_idx, src_s in enumerate(s for s in src_sl_obj.shapes if s.shape_type == MSO_SHAPE_TYPE.PICTURE):
+                    for p_idx, src_s in enumerate(s for s in originals if shape_key(s)!=replaced):
+                        check(not any((src_s.crop_left,src_s.crop_right,src_s.crop_top,src_s.crop_bottom,src_s.rotation))
+                              and not src_s._element.xpath('.//a:xfrm[@flipH="1" or @flipV="1"]'),
+                              f"{src_s.name}: unsupported cropped, flipped or rotated picture; use edit")
                         blob = src_s.image.blob
                         if p_box is not None and p_idx == 0:
                             check(
@@ -1398,7 +1460,7 @@ def build_deck(plan: dict, out: Path, res: dict, case: dict = None, no_render: b
                 check(len(cell_spec) == 4, f"page {i+1}: cell spec must be [shape_key, row, col, text]")
                 k, r_idx, c_idx, v = cell_spec
                 check(min(r_idx, c_idx) >= 0, f"page {i+1}: negative table index")
-                tbl_shape = slots.get(k) or copied_table_map.get(k)
+                tbl_shape = copied_table_map.get(k) or slots.get(k)
                 check(
                     tbl_shape is not None and tbl_shape.has_table,
                     f"page {i+1}: table '{k}' not found; available tables: "
@@ -1408,9 +1470,13 @@ def build_deck(plan: dict, out: Path, res: dict, case: dict = None, no_render: b
                     r_idx < len(tbl_shape.table.rows) and c_idx < len(tbl_shape.table.columns),
                     f"page {i+1}: table cell ({r_idx},{c_idx}) out of bounds",
                 )
+                check(not tbl_shape.table.cell(r_idx,c_idx).is_spanned, "edit merged cells at their origin")
                 replace_text(tbl_shape.table.cell(r_idx, c_idx).text_frame, v)
 
             if "picture" in row:
+                if mode=="adapt":
+                    check(row["picture"].get("slot") not in {shape_key(s) for s in sl.shapes if is_pic(s)},
+                          "use picture.replace_source for explicit original picture replacement")
                 insert_picture_spec(pr, sl, slots, row["picture"])
                 vis_after_pic = slide_visible_text(sl)
                 check(
@@ -1426,8 +1492,12 @@ def build_deck(plan: dict, out: Path, res: dict, case: dict = None, no_render: b
             if (not notes_val or not str(notes_val).strip()) and mode == "adapt" and src_sl_obj is not None and row.get("inherit_notes", True):
                 if src_sl_obj.has_notes_slide and src_sl_obj.notes_slide.notes_text_frame:
                     notes_val = strip_notes_citation_footer(src_sl_obj.notes_slide.notes_text_frame.text).strip()
-            check(notes_val and str(notes_val).strip(), f"page {i+1}: empty notes")
-            sl.notes_slide.notes_text_frame.text = str(notes_val).strip() + "\n" + refs
+            if mode=="edit" and "notes" not in row:
+                check(sl.has_notes_slide and sl.notes_slide.notes_text_frame and sl.notes_slide.notes_text_frame.text.strip(),
+                      f"page {i+1}: no existing notes; supply notes")
+            else:
+                check(notes_val and str(notes_val).strip(), f"page {i+1}: empty notes")
+                sl.notes_slide.notes_text_frame.text = str(notes_val).strip() + "\n" + refs
 
         visible = slide_visible_text(sl)
         check(row["claim"] in visible, f"claim missing on page {i+1}")
@@ -1559,6 +1629,7 @@ def cmd_build(args):
             raise FileNotFoundError(f"missing plan file: {plan_path}")
         plan = read_json(plan_path)
         case_path = Path(args.case) if args.case else None
+        if args.case and not case_path.is_file(): raise FileNotFoundError(str(case_path))
         if case_path and case_path.exists():
             case = read_json(case_path)
         else:
@@ -1580,6 +1651,8 @@ def cmd_build(args):
             )
         finally:
             os.chdir(prev_cwd)
+        res["case_digest"] = sha_bytes(json.dumps(case,sort_keys=True).encode())
+        res["build_files"] = {n:sha_file(out/n) for n in AUDIT_FILES if (out/n).is_file()}
         contract_check = validate_output_contract(case.get("output_contract", {}), res)
         res["contract_check"] = contract_check
         res["missing_fields"] = contract_check["missing_fields"]
@@ -1605,12 +1678,61 @@ def cmd_build(args):
     raise SystemExit(code)
 
 
+AUDIT_FILES = ("plan.json","checks.json","fonts.json","diff.json","evidence.json","deck.pptx","deck.pdf")
+
+def verify_delivery(out, res, blockers):
+    import fitz
+    def require(value, message):
+        if not value: blockers.append(message)
+    def load(name):
+        return read_json(out/name)
+    digests = res.get("build_files",{})
+    for name in AUDIT_FILES:
+        path = out/name
+        require(path.is_file() and not path.is_symlink() and digests.get(name)==sha_file(path),
+                "missing or changed since build: "+name)
+    require(res.get("artifact")=="deck.pptx" and res.get("artifact_sha256")==digests.get("deck.pptx")!=None,
+            "invalid source deck binding")
+    if blockers: return
+    report = load("checks.json")
+    require(isinstance(report,dict) and report.get("master_intact") is True
+            and isinstance(report.get("masters"),list) and report["masters"]
+            and isinstance(report.get("pacing",{}).get("warnings"),list)
+            and isinstance(report.get("fonts",{}).get("replacement_char_pages"),list)
+            and all(isinstance(report.get("layout",{}).get(k),list) for k in
+                ("overlaps","out_of_bounds","picture_distortions","text_overflows","dense_slides"))
+            and report["fonts"]==load("fonts.json"), "incomplete checks.json")
+    count = len(Presentation(str(out/"deck.pptx")).slides)
+    require(count==load("plan.json").get("count") and count>0,"invalid page count")
+    for filename, field in [("diff.json","changes"),("evidence.json","pages")]:
+        rows = load(filename)
+        require(isinstance(rows,list) and len(rows)==count and rows==res.get(field)
+                and all(x.get("page")==n for n,x in enumerate(rows,1)), filename+" does not match result")
+    render = res.get("render",{})
+    require(render.get("status")=="ok" and render.get("pdf_sha256")==digests["deck.pdf"]
+            and render.get("pdf_pages")==count and render.get("dpi")==150, "invalid PDF build record")
+    names = [f"page-{i}.png" for i in range(1,count+1)]
+    require(render.get("pngs")==names and set(names)=={p.name for p in out.glob("page-*.png")},
+            "unexpected preview set")
+    with fitz.open(out/"deck.pdf") as doc:
+        require(len(doc)==count and not doc.is_repaired,"invalid PDF")
+        for page,name in zip(doc,names):
+            pix = page.get_pixmap(dpi=150)
+            with Image.open(out/name) as im:
+                require(im.format=="PNG" and im.mode=="RGB" and im.size==(pix.width,pix.height)
+                        and im.tobytes()==pix.samples and not (out/name).is_symlink(),
+                        name+" is not the verified PDF page")
+
+
 def cmd_finalize(args):
     out = Path(args.out_dir).resolve()
     res_path = out / "result.json"
     check(res_path.exists(), f"missing {res_path}; run build first")
     res = read_json(res_path)
-    plan = read_json(out / "plan.json") if (out / "plan.json").exists() else {}
+    try:
+        plan = read_json(out/"plan.json")
+    except Exception:
+        plan = {}
     case_path = Path(args.case) if args.case else None
     case = read_json(case_path) if (case_path and case_path.exists()) else plan
 
@@ -1618,16 +1740,17 @@ def cmd_finalize(args):
     if args.values:
         vals = read_json(Path(args.values))
         check(isinstance(vals, dict), "--values file must be a JSON object")
-        for protected in ("case_id", "source_sha256", "artifact_sha256"):
-            if protected in vals and protected in res and vals[protected] != res[protected]:
-                raise ValueError(f"cannot override immutable audit field '{protected}' in finalize")
+        for key in ("case_id","source_sha256","source_deck_sha256","artifact_sha256","artifact",
+                    "build_files","case_digest","pages","changes","render","checks_summary","status","finalize","artifacts"):
+            if key in vals and vals[key]!=res.get(key):
+                raise ValueError(f"cannot override audit field {key}")
         res.update(vals)
-
-    # Verify real artifacts on disk
-    deck_path = out / res.get("artifact", "deck.pptx")
-    artifacts = {}
     blockers = []
-
+    artifacts = {}
+    if res.get("case_digest")!=sha_bytes(json.dumps(case,sort_keys=True).encode()):
+        blockers.append("use the original build case")
+    if args.case and not case_path.is_file():
+        blockers.append("missing requested case file")
     def record_file(name: str):
         p = out / name
         if p.exists():
@@ -1647,70 +1770,22 @@ def cmd_finalize(args):
     record_file("fonts.json")
     pdf_p = record_file("deck.pdf")
 
-    actual_slides = 0
-    if deck_path.exists():
-        pr = Presentation(str(deck_path))
-        actual_slides = len(pr.slides)
-        actual_sha = sha_file(deck_path)
-        if res.get("artifact_sha256") and res["artifact_sha256"] != actual_sha:
-            blockers.append("deck.pptx sha256 changed since build")
-        if plan.get("count") and actual_slides != plan["count"]:
-            blockers.append(f"deck.pptx slide count {actual_slides} != plan count {plan['count']}")
-    else:
-        blockers.append("missing deck.pptx")
-
-    # Verify kept slides in diff.json
-    if (out / "diff.json").exists():
-        diff_data = read_json(out / "diff.json")
-        for entry in diff_data:
-            if entry.get("reason") == "keep" and entry.get("before") != entry.get("after"):
-                blockers.append(f"kept slide {entry.get('page')} changed")
-    else:
-        blockers.append("missing diff.json")
-
-    if not (out / "evidence.json").exists():
-        blockers.append("missing evidence.json")
-
-    # Verify rendered PDF & PNGs
-    if pdf_p:
-        import fitz
-
-        with fitz.open(pdf_p) as doc:
-            if len(doc) != actual_slides:
-                blockers.append(f"deck.pdf pages ({len(doc)}) != deck.pptx slides ({actual_slides})")
-    else:
-        blockers.append("missing rendered deck.pdf")
-
-    missing_pngs = []
-    for idx in range(1, actual_slides + 1):
-        name = f"page-{idx}.png"
-        p = record_file(name)
-        if not p or p.stat().st_size == 0:
-            missing_pngs.append(name)
-    if missing_pngs:
-        blockers.append(f"missing rendered PNG previews: {missing_pngs}")
-
-    # Verify checks.json hard issues
-    if (out / "checks.json").exists():
-        checks = read_json(out / "checks.json")
-        if not checks.get("master_intact", True):
-            blockers.append("slide master integrity check failed")
-        if checks.get("fonts", {}).get("replacement_char_pages") and not args.acknowledge_warnings:
-            blockers.append(
-                f"replacement characters detected on pages {checks['fonts']['replacement_char_pages']}"
-            )
-        if checks.get("layout", {}).get("out_of_bounds") and not args.acknowledge_warnings:
-            blockers.append(
-                f"out-of-bounds shapes detected ({len(checks['layout']['out_of_bounds'])})"
-            )
-        if checks.get("layout", {}).get("overlaps") and not args.acknowledge_warnings:
-            blockers.append(
-                f"overlapping shapes detected ({len(checks['layout']['overlaps'])})"
-            )
-        if checks.get("layout", {}).get("picture_distortions") and not args.acknowledge_warnings:
-            blockers.append(
-                f"picture aspect distortions detected ({len(checks['layout']['picture_distortions'])})"
-            )
+    actual_slides = len(res.get("pages",[]))
+    for idx in range(1,actual_slides+1):
+        record_file(f"page-{idx}.png")
+    try:
+        verify_delivery(out,res,blockers)
+        if not blockers:
+            for entry in read_json(out/"diff.json"):
+                if entry.get("reason")=="keep" and entry["before"]!=entry["after"]:
+                    blockers.append(f"kept slide {entry['page']} changed")
+            checks=read_json(out/"checks.json")
+            if not args.acknowledge_warnings:
+                for label,items in [("replacement characters",checks["fonts"]["replacement_char_pages"])] + [
+                    (k,checks["layout"][k]) for k in ("overlaps","out_of_bounds","picture_distortions")]:
+                    if items: blockers.append(f"{label} detected ({len(items)})")
+    except Exception as exc:
+        blockers.append(f"invalid delivery: {exc}")
 
     # Check case_id
     if case.get("case_id") and res.get("case_id") != case["case_id"]:
@@ -1718,6 +1793,7 @@ def cmd_finalize(args):
 
     requested_status = args.status or "ok"
     is_complete_req = requested_status.lower() in COMPLETE_STATUSES
+    check(is_complete_req or requested_status in ("partial","failed","missing_material"), "invalid status")
 
     # Check review attestation for complete status
     reviewed_pages = []
@@ -1729,7 +1805,7 @@ def cmd_finalize(args):
     if is_complete_req:
         if not (args.review_note and args.review_note.strip()):
             blockers.append("non-empty --review-note is required to mark status complete")
-        if reviewed_pages and actual_slides:
+        if actual_slides:
             expected_set = set(range(1, actual_slides + 1))
             if set(reviewed_pages) != expected_set:
                 blockers.append(
@@ -2004,14 +2080,14 @@ def build_parser():
     p_bld = sub.add_parser("build", help="Generate (create), locally edit (edit), or cross-template adapt (adapt) a PPTX")
     p_bld.add_argument("file", type=Path)
     p_bld.add_argument("out", type=Path)
-    p_bld.add_argument("--case", type=Path, default=Path("/input/case.json"))
+    p_bld.add_argument("--case", type=Path, default=Path("/input/case.json") if Path("/input/case.json").exists() else None)
     p_bld.add_argument("--no-render", action="store_true")
     p_bld.add_argument("--strict-numbers", action="store_true")
     p_bld.set_defaults(func=cmd_build)
 
     p_fin = sub.add_parser("finalize", help="Verify real artifacts + dynamic output_contract and finalize result.json")
     p_fin.add_argument("out_dir", type=Path)
-    p_fin.add_argument("--case", type=Path, default=Path("/input/case.json"))
+    p_fin.add_argument("--case", type=Path, default=Path("/input/case.json") if Path("/input/case.json").exists() else None)
     p_fin.add_argument("--values", type=Path, help="JSON file with additional output_contract field values")
     p_fin.add_argument("--status", type=str, default="ok")
     p_fin.add_argument("--review-note", type=str, default="")

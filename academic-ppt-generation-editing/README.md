@@ -88,3 +88,11 @@ It generates a minimal template (including a sample-slide variant and a second w
 - Does not invent missing experimental data, reconstruct numeric tables from raster plots, or perform automatic OCR on scanned PDFs (flags scanned pages for manual/OCR transcription into UTF-8 text with page markers).
 - Preserves template masters/layouts and run-level formatting on first runs; complex multi-run inline hyperlinks/fields inside an edited paragraph are deliberately blocked (`protected field/link`) to prevent silent link loss.
 - Technical checks (bounds, overlap, font substitution, numeric matching) catch structural regressions but do not certify scientific validity or aesthetic polish; human or agent visual review of `page-*.png` remains mandatory before `finalize`.
+
+## 原生对象、局部改稿与交付复核
+
+- edit 只改文本或单元格时省略 notes，已有备注和引用页脚会原样保留。若原备注为空，按任务补充讲稿。已有讲稿与新正文冲突时必须报告或按授权显式更新。
+- adapt 默认迁移原生表格 XML、合并与格式，按目标框等比例分配各行和列。仅在合并起始格改值。普通内嵌单个 XLSX 的原生图表及简单自选图形自动复制。需要定位时，页内 native_boxes 按原形状键指定英寸坐标，例如 {"s3":[1,2,8,4]}。普通文本请通过 slots 明确安排，目标主题会影响显示。
+- 新增 picture 默认保留全部原图。只替换某张时用 picture.replace_source 指定原图键，另给目标 box 或空 slot、file 与可见 caption。不要为了加图关闭 preserve_pictures。原图以未经裁剪的普通位图为限。
+- 遇到不支持的组合图、SmartArt、OLE、动画、外链或复杂图表依赖，停止跨模板迁移，报告原页与对象。若允许可在原稿上 edit。不要转成图片来冒充可编辑对象。
+- build 与 finalize 使用同一 --case。完整复制构建目录，保留原始审计 JSON、计划、PPTX、PDF 和逐页 PNG。finalize --status ok 必须列全 --reviewed-pages 并填写 --review-note。只用 --values 补契约元数据，不能重写审计字段。fields 的 required 列表表示对象必填属性，数组 items 和 enum 递归检查。检查报告、构建摘要、PDF/PNG 像素关联或嵌套字段异常时，恢复正确版本或重新构建。人工复核不可豁免文件完整性。
