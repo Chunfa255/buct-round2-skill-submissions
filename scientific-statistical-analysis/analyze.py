@@ -609,9 +609,11 @@ def clean_paired(rows, cfg, report, out):
                         entry['flags'].append(inv_flag)
     else:
         pair_order = cfg['pair_order']
-        if not isinstance(pair_order, list) or len(pair_order) != 2 or str(pair_order[0]) == str(pair_order[1]):
+        if not isinstance(pair_order, list) or len(pair_order) != 2:
             raise ValueError('pair_order 必须为两个不同条件水平 [基线, 目标]')
         first_label, second_label = str(pair_order[0]).strip(), str(pair_order[1]).strip()
+        if not first_label or not second_label or first_label == second_label:
+            raise ValueError('pair_order 必须为两个不同的非空条件水平 [基线, 目标]')
         group_col = cfg.get('group')
         value_col = cfg.get('value')
         if not group_col or not value_col or len({pair_id_col, group_col, value_col}) != 3:
