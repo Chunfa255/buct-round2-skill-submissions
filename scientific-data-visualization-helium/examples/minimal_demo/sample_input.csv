@@ -1,0 +1,13 @@
+membrane_type,feed_condition,water_flux_lmh
+M-Ctrl,DI_Water,42.5
+M-Ctrl,DI_Water,44.1
+M-Ctrl,DI_Water,41.8
+M-Ctrl,Saline_10gL,31.2
+M-Ctrl,Saline_10gL,30.5
+M-Ctrl,Saline_10gL,32.0
+M-ModA,DI_Water,58.4
+M-ModA,DI_Water,60.2
+M-ModA,DI_Water,57.9
+M-ModA,Saline_10gL,49.6
+M-ModA,Saline_10gL,51.0
+M-ModA,Saline_10gL,48.8
