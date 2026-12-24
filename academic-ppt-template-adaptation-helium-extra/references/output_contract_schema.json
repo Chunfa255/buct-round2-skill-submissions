@@ -1,0 +1,76 @@
+{
+  "deck_spec_schema": {
+    "description": "Input JSON specification consumed by scripts/build_academic_deck.py and scripts/run_pipeline.py",
+    "required_top_level": ["case_id", "deck_title", "slides"],
+    "optional_top_level": [
+      "footer_text",
+      "audience",
+      "duration_minutes",
+      "source_documents",
+      "starting_deck",
+      "preserve_notes_verbatim"
+    ],
+    "slide_object_fields": {
+      "layout_role": "One of: title_cover | section_header | title_and_content | two_column | figure_focus | title_only | blank",
+      "layout_name": "Optional exact or substring match against template_profile.json layouts[*].name",
+      "title": "Slide title string",
+      "subtitle": "Optional subtitle (cover/section slides)",
+      "meta_line": "Optional authors / affiliation / date line",
+      "claim": "One-sentence key takeaway for the slide (also written into evidence_map & speaker notes)",
+      "show_claim_banner": "Optional boolean (default false) to render a top takeaway callout strip",
+      "bullets": ["Optional list of concise bullet strings OR structured objects: {\"bold_prefix\": \"...\", \"text\": \"...\", \"level\": 0|1|2}"],
+      "lock_position": "Optional boolean (default false) to block earlier auto-split continuations from shifting this slide index",
+      "fixed_slide_index": "Optional fixed slide position indicator (blocks earlier auto-split continuations)",
+      "left_heading": "Optional heading for left column in two_column slides",
+      "left_bullets": ["Optional left-column bullets"],
+      "right_heading": "Optional heading for right column in two_column slides",
+      "right_bullets": ["Optional right-column bullets"],
+      "figure": {
+        "id": "Figure identifier matching paper, e.g. 'Fig. 1'",
+        "path": "Relative (to --assets-dir or spec dir) or absolute path to PNG/JPEG/GIF/BMP/SVG",
+        "caption": "Short descriptive caption",
+        "source_ref": "Exact paper locator, e.g. 'Section 4.1, p. 6, Fig. 1'"
+      },
+      "figures": "Optional list of 1-2 figure objects (same schema as figure) for multi-figure slides",
+      "native_chart": {
+        "id": "Chart identifier matching paper/starting deck, e.g. 'Fig. 2'",
+        "source_pptx": "Optional source .pptx path (defaults to top-level starting_deck or --starting-deck)",
+        "source_slide_index": "1-based slide index in source_pptx containing the native OOXML chart",
+        "chart_index": "Optional 0-based chart index on source_slide_index (default 0)",
+        "chart_part": "Optional explicit OOXML chart part path (e.g. 'ppt/charts/chart1.xml') instead of slide/index lookup",
+        "caption": "Optional short caption below migrated chart",
+        "source_ref": "Exact paper/starting-deck locator, e.g. 'Sec. 2, Fig. 2'"
+      },
+      "native_charts": "Optional list of native_chart objects for slides containing multiple migrated native OOXML charts",
+      "preserve_notes_verbatim": "Optional boolean (default false) to write speaker_notes verbatim into notesSlideN.xml without appending [Slide Claim]/[Source Evidence]",
+      "table": {
+        "headers": ["Column 1", "Column 2"],
+        "rows": [["Row 1 Val 1", "Row 1 Val 2"]],
+        "caption": "Optional table caption with source locator"
+      },
+      "speaker_notes": "Oral narration and transition notes written into notesSlideN.xml",
+      "source_evidence": [
+        {
+          "locator": "Exact section/page/figure/table locator in source material",
+          "fact": "Concise grounded claim or metric verified against source"
+        }
+      ]
+    }
+  },
+  "harbor_result_json_template": {
+    "case_id": "<from /input/case.json>",
+    "status": "completed | partial_with_warnings | partial_with_errors | failed",
+    "deliverables": {
+      "pptx_path": "/app/output/presentation.pptx",
+      "pdf_path": "/app/output/presentation.pdf or null if renderer unavailable",
+      "png_paths": ["/app/output/slide-1.png"],
+      "evidence_map_path": "/app/output/evidence_map.json",
+      "verify_report_path": "/app/output/verify_report.json",
+      "render_report_path": "/app/output/render_report.json"
+    },
+    "sources": ["<list of actual source files read>"],
+    "evidence_map": "<inline or path reference to per-slide evidence mapping>",
+    "uncertainty": ["<explicit list of font risks, overflow limits, missing/corrupted figures, or unverified render steps>"],
+    "change_records": ["<template layout mappings, fallbacks, split/condense edits, starting-deck migrations>"]
+  }
+}
