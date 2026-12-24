@@ -1,0 +1,24 @@
+# Academic PPTX Evidence-Bound Skill (`weekly-skill`, v4)
+
+Pure-text Skill package for evidence-bound academic presentation generation, full non-destructive local editing (`keep`/`edit`/`add`/`delete`/`reorder` + in-place chart/picture editing), lossless cross-template adaptation, declarative publication-grade native tables/charts/text boxes/shapes/captions, multi-format evidence verification (`.pdf`/`.xlsx`/`.docx`/`.pptx`/text), booktabs PDF table extraction & figure crop suggestions, semantic slide-by-slide diffing, z-order-aware layout/WCAG-contrast/divider-collision/DPI/axis/notes-echo auditing, rollback, and dynamic `output_contract` finalization.
+
+## Requirements
+
+- Python 3.9+
+- Python packages (`requirements.txt`): `python-pptx==1.0.2`, `PyMuPDF==1.26.5`, `pillow==11.3.0`, `lxml==6.2.1`
+- Optional for PDF/PNG preview rendering: LibreOffice (`soffice` or `libreoffice` on `PATH`). When unavailable, `deck.py` degrades honestly to `status="partial"` preserving valid `deck.pptx` and audit JSONs.
+
+## CLI Subcommands
+
+1. `inspect <file.pptx|.xlsx|.docx> [--out inspect.json]` — reports PPTX masters, polarity, safe zone, placeholders, tables/merges, charts (incl. `x_values`/`bubble_sizes`/`.xlsx`/external flags), pictures (crop/rotation/flip), OMML equations, grouped children, and unsupported objects; also previews `.xlsx`/`.xlsm` sheets and `.docx` text.
+2. `extract-pdf <pdf> <out_dir> [--render-pages] [--dpi 150]` — extracts `text.txt`, `pages.json` (strict captions + `suggested_crop_box_norm` + coverage-aware `likely_scanned`), `tables.json` (booktabs horizontal-rule + grid extraction, filtering diagram noise), `images/`, and `manifest.json`.
+3. `crop-pdf <pdf> <page> <x0,y0,x1,y1> <out_png> [--dpi 200] [--auto-trim]` — crops PDF figures with optional outer-whitespace trimming and SHA-256 `.provenance.json`.
+4. `build <plan.json> <out_dir> [--case case.json] [--dpi 150] [--no-render] [--strict-numbers]` — builds into an empty directory in `create`, `edit`, or `adapt` mode:
+   - **Multi-format evidence & strict numbers**: checks quotes across `.pdf`, `.xlsx`/`.xlsm`, `.docx`, `.pptx`, `.csv`/`.tsv`/`.json`/`.md`/`.txt`, and checks numbers recursively across grouped shapes, tables, charts (`xVal`/`yVal`/`val`/`bubbleSize` + axis titles), OMML equations, and notes, handling quotes, CJK punctuation, leading decimals, superscript exponents (`10⁻⁵`), scientific notation (`1.2×10^-5 == 1.2e-5`), and hyphenated words (`at-most-20-ms`).
+   - **Rich editing (`edit`)**: `keep`/`edit`/`add` (`source_slide: null` + `layout`)/`delete`/`reorder` (`source_slide`), XML-immutable kept slides (even without original notes), trailing hyperlink/field/OMML protection, rich paragraph/run `slots`, in-place `edit_charts` (keeping `.xlsx` synced on data edits or byte-identical on style/axis edits), in-place `picture.replace_source`, and `remove_shapes`.
+   - **Lossless adaptation (`adapt`)**: charts (`.xlsx` + `chartStyle` + `colors`), cropped/flipped/rotated pictures, merged tables, OMML equations (incl. placeholder-hosted), external URL hyperlinks, `asvg:svgBlip`, divider lines clamped below taller titles, auto-shapes, and safe groups; validates source keys and explicitly reports `dropped_text_boxes` & polarity changes.
+   - **Declarative visual elements**: academic booktabs `tables` (polarity-aware, `tableStyleId`-clean), journal-style `charts` (17 types incl. bubble/doughnut/area/100%-stacked, academic palette, axis titles, `number_format`), styled `text_boxes` (callout cards, accent bars, rich bullets), `shapes` (lines/cards/arrows/pills), and `picture.auto_caption` / `caption_box`.
+5. `diff <before.pptx> <after.pptx> [--out diff.json]` — semantic table + emphasis/merge style diff, recursive group tracking, `lost_charts`/`lost_tables`/`lost_equations`/`lost_merges`.
+6. `check <pptx> [--plan plan.json] [--pdf deck.pdf] [--case case.json] [--out checks.json]` — recursive group bounds/DPI/distortion/small-fonts, z-order-aware WCAG 2.1 contrast (incl. table cells and dark cards), divider-line collision checks, truncated bar/column axes, draft/placeholder token warnings, full + bullet-containment notes echo, pacing, master integrity, and font audit.
+7. `rollback <snapshot_dir> <empty_target_dir>` — verifies `build_files` SHA-256 digests and restores into a clean directory with `rollback.json`.
+8. `finalize <out_dir> [--case case.json] [--values extra.json] [--source-root dir] [--status ok] [--reviewed-pages 1,2,...] [--review-note "..."] [--acknowledge-warnings]` — verifies hashes, master integrity, kept-slide immutability, PDF/PNG pixel equality at `render.dpi`, **live re-verification of input decks/pictures/evidence SHA-256 + quotes** (`reverified` / `mismatch` blocker / `build_time_snapshot_only` partial when unreachable after relocation), native-object retention, unmatched numbers, review attestation, and recursive `output_contract` schema rules.
