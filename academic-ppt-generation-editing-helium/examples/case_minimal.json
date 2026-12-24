@@ -1,0 +1,27 @@
+{
+  "case_id": "minimal-example",
+  "example_only": true,
+  "audience": "lab meeting",
+  "minutes": 2,
+  "slide_count": 2,
+  "output_contract": {
+    "type": "object",
+    "required": ["case_id", "status", "artifact", "pages", "changes", "deliverables", "uncertainty"],
+    "properties": {
+      "case_id": {"type": "string", "minLength": 1},
+      "status": {"type": "string", "enum": ["ok", "partial", "failed", "missing_material"]},
+      "artifact": {"type": "string"},
+      "pages": {"type": "array", "minItems": 1},
+      "changes": {"type": "array", "minItems": 1},
+      "deliverables": {
+        "type": "object",
+        "required": ["pptx", "pdf"],
+        "properties": {
+          "pptx": {"type": "string"},
+          "pdf": {"type": "string"}
+        }
+      },
+      "uncertainty": {"type": "array"}
+    }
+  }
+}
