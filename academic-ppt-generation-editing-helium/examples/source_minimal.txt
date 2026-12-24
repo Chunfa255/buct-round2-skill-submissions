@@ -1,0 +1,6 @@
+Bench data only (synthetic minimal example, not formal benchmark results).
+Rate (Hz): Alpha 6, Beta 9.
+Limit: at most 20 ms latency. Low light 18 ms, bright light 23 ms.
+Pressure (kPa): inlet 43, outlet 37.
+Equation (1): y = ax + b.
+No outdoor or field measurements were performed.
