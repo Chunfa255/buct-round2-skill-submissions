@@ -1,0 +1,124 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "title": "clean.py Rules Schema (v0.4, backward compatible with v0.3)",
+  "type": "object",
+  "required": ["keys", "fields"],
+  "additionalProperties": false,
+  "properties": {
+    "keys": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+    "encoding": {"type": "string", "description": "Default utf-8-sig; set 'auto' for BOM/UTF-16/UTF-8/GB18030 detection or explicit codec."},
+    "delimiter": {"type": "string", "minLength": 1, "maxLength": 1},
+    "source": {"type": "string"},
+    "status_values": {
+      "type": "object",
+      "properties": {"complete": {"type": "string"}, "partial": {"type": "string"}},
+      "additionalProperties": false
+    },
+    "output_column_order": {"type": "array", "items": {"type": "string"}},
+    "input_options": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "skip_rows": {"type": "integer", "minimum": 0},
+        "header_row": {"type": "integer", "minimum": 1},
+        "combine_header_rows": {"type": "array", "minItems": 2, "items": {"type": "integer", "minimum": 1}},
+        "header_join_sep": {"type": "string"},
+        "units_row": {"type": "integer", "minimum": 1},
+        "skip_blank_rows": {"type": "boolean"},
+        "comment_prefix": {"type": "string"},
+        "footer_patterns": {"type": "array", "items": {"type": "string"}},
+        "column_renames": {"type": "object", "additionalProperties": {"type": "string"}},
+        "extra_columns": {"type": "string", "enum": ["error", "drop_with_audit"]},
+        "max_field_size": {"type": "integer", "minimum": 1024},
+        "input_format": {"type": "string", "enum": ["auto", "csv", "tsv", "json", "jsonl", "xlsx"]},
+        "sheet_name": {"type": "string"},
+        "sheet_index": {"type": "integer", "minimum": 0},
+        "json_records_path": {"type": "string"},
+        "parse_excel_serial": {"type": "boolean"},
+        "excel_epoch": {"type": "string", "enum": ["auto", "1900", "1904"]},
+        "warn_mojibake": {"type": "boolean"}
+      }
+    },
+    "duplicate_policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "key_columns": {"type": "array", "items": {"type": "string"}},
+        "action": {"type": "string", "enum": ["quarantine_conflicts", "deduplicate", "flag_only"]},
+        "tie_breaker": {"type": "string", "enum": ["keep_most_complete", "keep_latest_timestamp", "keep_earliest_timestamp", "keep_first", "keep_last", "flag_conflict"]},
+        "timestamp_column": {"type": "string"},
+        "on_conflict": {"type": "string", "enum": ["apply_tie_breaker", "keep_all_and_flag", "quarantine"]},
+        "sort_output": {"type": "boolean"}
+      }
+    },
+    "fields": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["type"],
+        "properties": {
+          "type": {"type": "string", "enum": ["text", "id", "date", "datetime", "number"]},
+          "trim": {"type": "boolean"},
+          "strip_invisible": {"type": "boolean"},
+          "casefold": {"type": "boolean", "description": "Rejected on unit_field when casefolding causes collisions or alters case-sensitive SI units (e.g., M/mM/MPa/mS)."},
+          "required": {"type": "boolean"},
+          "excel_errors": {"type": "boolean"},
+          "map": {"type": "object", "additionalProperties": {"type": "string"}},
+          "missing": {"type": "object", "additionalProperties": {"type": "string"}},
+          "source": {"type": "string"},
+          "emit_flag_column": {"type": ["boolean", "string"]},
+          "qc_action": {"type": "string", "enum": ["quarantine", "flag_only", "nullify_with_audit"]},
+          "format": {"type": "string"},
+          "input_formats": {"type": "array", "items": {"type": "string"}},
+          "target_format": {"type": "string"},
+          "parse_excel_serial": {"type": "boolean"},
+          "excel_epoch": {"type": "string", "enum": ["1900", "1904"]},
+          "by": {"type": "string"},
+          "metrics": {"type": "object"},
+          "unit_field": {"type": "string"},
+          "source_unit": {"type": "string"},
+          "update_unit_field": {"type": "boolean"},
+          "extract_inline_unit": {"type": "boolean"},
+          "keep_unit_suffix": {"type": "boolean"},
+          "micro_alias": {"type": "boolean"},
+          "value_mode": {"type": "string", "enum": ["scalar", "scientific"]},
+          "target": {"type": "string"},
+          "units": {
+            "type": "object",
+            "additionalProperties": {
+              "oneOf": [
+                {"type": "string"},
+                {"type": "number"},
+                {
+                  "type": "object",
+                  "properties": {
+                    "factor": {"type": ["string", "number"]},
+                    "pre_offset": {"type": ["string", "number"]},
+                    "offset": {"type": ["string", "number"]}
+                  }
+                }
+              ]
+            }
+          },
+          "invalid_units": {"type": "array", "items": {"type": "string"}},
+          "min": {"type": ["string", "number"]},
+          "max": {"type": ["string", "number"]},
+          "allow_zero": {"type": "boolean"},
+          "precision_digits": {"type": "integer", "minimum": 0, "maximum": 30},
+          "rounding": {"type": "string", "enum": ["ROUND_HALF_UP", "ROUND_HALF_EVEN", "ROUND_DOWN"]},
+          "decimal_comma": {"type": "boolean"},
+          "thousands_comma": {"type": "boolean"},
+          "normalize_minus": {"type": "boolean"},
+          "parse_scientific_unicode": {"type": "boolean"},
+          "distribution_qc": {
+            "type": "object",
+            "properties": {
+              "method": {"type": "string", "enum": ["iqr", "mad"]},
+              "threshold": {"type": ["string", "number"]}
+            }
+          }
+        }
+      }
+    }
+  }
+}
