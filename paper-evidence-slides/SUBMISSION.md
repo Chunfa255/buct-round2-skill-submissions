@@ -51,3 +51,8 @@
   3. **故障隔离与部分成果保留**：失败重跑不污染旧产物；缺少 LibreOffice 渲染器时自动降级为 `partial` 并保留已通过回环校验的 `deck.pptx` 与 `evidence.json`；缺少 PyMuPDF 时可通过 Poppler 完成渲染与裁切后备；
   4. **输出契约闭环**：通过 `contract_summary.json` 与 `finalize` 自动校验动态 `output_contract` 字段和磁盘文件引用，避免交付缺字段或断链的 `result.json`。
 - **真实公开样例本地回归**：已使用公开论文 *Attention Is All You Need*（arXiv:1706.03762）与 `python-pptx` 默认母版完成端到端真实回归，覆盖正常构建、同源 `edit` 对象保留、异源 `adapt` 跨模板迁移、非 PDF 材料（Markdown/CSV/DOCX/独立图片）、Poppler 后备渲染与裁切、引句错页拦截、页数与时长超限拦截、缺渲染器降级与旧产物隔离、缺失字体替换告警、纵向溢出与画布越界告警、以及多形态 `output_contract` 动态校验与写回。详细命令与实测记录见本地工程验证报告。
+
+
+## 最终定向补丁（2026-12-27）
+契约检查跟随显式路径类型与嵌套数组的 items schema，覆盖不带扩展名的文件路径、空路径和相对路径约束，补上 v5 的假通过。保持论文生成、证据检查及渲染算法不变。
+本地验证：补丁先用六个独立路径正反例，后用真实 finalize CLI 复现并拦截旧版误收无后缀缺失路径。冻结 A/B/C 使用已有已验证计划重新执行 inspect、build、finalize，全部结构检查通过，10 个重新渲染页面与 v5 像素一致，原生表格与备注不变；C 复用扫描转录并保持 partial，不是新一轮三题盲测。
