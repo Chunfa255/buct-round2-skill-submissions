@@ -11,6 +11,7 @@ import argparse
 import difflib
 import hashlib
 import io
+import zipfile
 import json
 import math
 import os
@@ -128,8 +129,14 @@ WORD_RE = re.compile(r"[A-Za-z0-9]+(?:[.'/-][A-Za-z0-9]+)*")
 SUBSET_PREFIX_RE = re.compile(r"^[A-Z]{6}\+")
 # Number extraction: handle unary minus only in true numeric contexts (NOT hyphenated words like at-most-20-ms).
 # Supports thousands separators (1,234.5), scientific notation (1.2e-5), unicode minus, and % / ‰ suffixes.
+SUPERSCRIPT_TRANS = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻", "0123456789+-")
+SUPERSCRIPT_SEQ_RE = re.compile(r"(10)([⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻]+)")
+SCI_POWER_RE = re.compile(r"(\d+(?:\.\d+)?)\s*[×xX\*]\s*10\^\s*\(?([−+-]?\d+)\)?")
+POW10_RE = re.compile(r"(?<![\d×xX\*A-Za-z])10\^\s*\(?([−+-]?\d+)\)?")
+
 NUM_TOKEN_RE = re.compile(
-    r"(?:(?<=^)|(?<=[\s(\[{=<>≤≥:;,~≈±+*/×÷]))([−+-]?)(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?(?:([eE][+-]?\d+))?([%‰]?)"
+    r"(?:(?<=^)|(?<=[\s(\[{=<>≤≥:;,~≈±+*/×÷\"'“”‘’。、「」『』【】《》—–‐^|]))([−+-]?)(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?(?:([eE][+-]?\d+))?([%‰]?)"
+    r"|(?:(?<=^)|(?<=[\s(\[{=<>≤≥:;,~≈±+*/×÷\"'“”‘’。、「」『』【】《》—–‐^|]))([−+-]?)\.(\d+)(?:([eE][+-]?\d+))?([%‰]?)"
     r"|(?<=[A-Za-z_-])(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?(?:([eE][+-]?\d+))?([%‰]?)"
 )
 CAPTION_RE = re.compile(
@@ -210,29 +217,58 @@ def wcag_contrast_ratio(fg_rgb, bg_rgb) -> float:
     return round((hi + 0.05) / (lo + 0.05), 2)
 
 
+def _canon_sci_exp(exp_str: str) -> str:
+    if not exp_str:
+        return ""
+    try:
+        ev = int(exp_str[1:].replace("\u2212", "-"))
+        return f"e{ev}"
+    except Exception:
+        return exp_str.lower()
+
+
 def extract_numbers(text: str) -> set:
-    """Extract normalized numeric tokens without misreading hyphens in words as minus signs."""
+    """Extract normalized numeric tokens without misreading hyphens in words as minus signs.
+    Handles quotes, CJK punctuation, dashes, leading decimals, superscript exponents (10⁻⁵),
+    and scientific notation (1.2×10^-5 == 1.2e-5 != 1.2×10^5).
+    """
     if not text:
         return set()
-    norm = unicodedata.normalize("NFKC", text).replace("\u2212", "-")
+    pre = SUPERSCRIPT_SEQ_RE.sub(lambda m: f"{m.group(1)}^{m.group(2).translate(SUPERSCRIPT_TRANS)}", text)
+    norm = unicodedata.normalize("NFKC", pre).replace("\u2212", "-")
     tokens = set()
+
+    def _repl_sci(m):
+        mant = m.group(1)
+        exp = int(m.group(2).replace("\u2212", "-"))
+        tokens.add(f"{mant}e{exp}")
+        return " "
+
+    def _repl_pow10(m):
+        exp = int(m.group(1).replace("\u2212", "-"))
+        tokens.add(f"1e{exp}")
+        return " "
+
+    norm = SCI_POWER_RE.sub(_repl_sci, norm)
+    norm = POW10_RE.sub(_repl_pow10, norm)
+
     for m in NUM_TOKEN_RE.finditer(norm):
         if m.group(2) is not None:
-            sign = m.group(1) or ""
-            if sign == "+":
-                sign = ""
+            sign = "" if (m.group(1) or "") in ("", "+") else "-"
             ip, fp, exp, suf = m.group(2), m.group(3), m.group(4) or "", m.group(5) or ""
+        elif m.group(7) is not None:
+            sign = "" if (m.group(6) or "") in ("", "+") else "-"
+            ip, fp, exp, suf = "0", m.group(7), m.group(8) or "", m.group(9) or ""
         else:
             sign = ""
-            ip, fp, exp, suf = m.group(6), m.group(7), m.group(8) or "", m.group(9) or ""
+            ip, fp, exp, suf = m.group(10), m.group(11), m.group(12) or "", m.group(13) or ""
         ip_clean = ip.replace(",", "")
-        num = f"{sign}{ip_clean}" + (f".{fp}" if fp else "") + exp.lower() + suf
-        # Canonicalize trailing zero decimals (e.g., Excel 43.0 -> 43) for fair comparison
+        exp_c = _canon_sci_exp(exp)
+        num = f"{sign}{ip_clean}" + (f".{fp}" if fp else "") + exp_c + suf
         if re.fullmatch(r"-?\d+\.0+([%‰]?)", num):
             num = re.sub(r"\.0+", "", num)
-        # Skip leading minus on zero
         if num in ("-0", "-0.0"):
-            num = num[1:]
+            num = "0"
         tokens.add(num)
     return tokens
 
@@ -428,13 +464,20 @@ def chart_summary(s):
 
 def chart_visible_text(s) -> str:
     """Extract all real data-bearing text and numeric tokens from a native chart:
-    title, series names, categories, xVal/yVal/val/bubbleSize caches & literals
+    title, axis titles, series names, categories, xVal/yVal/val/bubbleSize caches & literals
     (supporting scatter/bubble charts and multi-plot XML). Never includes automatic axis ticks.
     """
     parts = []
     try:
         if s.chart.has_title and s.chart.chart_title.text_frame:
             parts.append(s.chart.chart_title.text_frame.text)
+    except Exception:
+        pass
+    try:
+        # Include explicit axis titles (NEVER automatic tick values or scaling bounds!)
+        for ax_t in _xpath(s.chart._chartSpace, "./c:chart/c:plotArea/*[self::c:valAx or self::c:catAx or self::c:serAx or self::c:dateAx]/c:title//a:t"):
+            if ax_t.text and ax_t.text.strip():
+                parts.append(ax_t.text.strip())
     except Exception:
         pass
     try:
@@ -1156,6 +1199,104 @@ def set_cell_rich_runs(cell, runs_spec: list):
                 r.font.color.rgb = rgb_tuple_to_color(rgb)
 
 
+def _extract_xlsx_text(path: Path, sheet_filter=None) -> str:
+    """Extract cell text from an XLSX/XLSM workbook using stdlib zipfile + lxml."""
+    ss_ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    r_ns = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    rel_ns = "http://schemas.openxmlformats.org/package/2006/relationships"
+    with zipfile.ZipFile(path, "r") as z:
+        shared = []
+        if "xl/sharedStrings.xml" in z.namelist():
+            sroot = etree.fromstring(z.read("xl/sharedStrings.xml"))
+            for si in sroot.findall(f"{{{ss_ns}}}si"):
+                shared.append("".join(t.text or "" for t in si.iter(f"{{{ss_ns}}}t")))
+        rels_map = {}
+        if "xl/_rels/workbook.xml.rels" in z.namelist():
+            rroot = etree.fromstring(z.read("xl/_rels/workbook.xml.rels"))
+            for rel in rroot.findall(f"{{{rel_ns}}}Relationship"):
+                tgt = rel.get("Target", "").lstrip("/")
+                if not tgt.startswith("xl/"):
+                    tgt = "xl/" + tgt
+                rels_map[rel.get("Id")] = tgt
+        sheets = []
+        if "xl/workbook.xml" in z.namelist():
+            wbroot = etree.fromstring(z.read("xl/workbook.xml"))
+            for sh in wbroot.findall(f".//{{{ss_ns}}}sheet"):
+                name = sh.get("name", "")
+                rid = sh.get(f"{{{r_ns}}}id")
+                sp = rels_map.get(rid)
+                if sp and sp in z.namelist():
+                    sheets.append((name, sp))
+        if sheet_filter:
+            sheets = [(n, p) for n, p in sheets if n == str(sheet_filter)]
+            check(sheets, f"sheet {sheet_filter!r} not found in {path}")
+        parts = []
+        for sname, sp in sheets:
+            root = etree.fromstring(z.read(sp))
+            rows_txt = []
+            for row in root.findall(f".//{{{ss_ns}}}row"):
+                vals = []
+                for c in row.findall(f"{{{ss_ns}}}c"):
+                    ctype = c.get("t", "")
+                    if ctype == "s":
+                        v = c.find(f"{{{ss_ns}}}v")
+                        if v is not None and v.text and v.text.isdigit():
+                            idx = int(v.text)
+                            vals.append(shared[idx] if 0 <= idx < len(shared) else v.text)
+                    elif ctype == "inlineStr":
+                        vals.append("".join(t.text or "" for t in c.iter(f"{{{ss_ns}}}t")))
+                    elif ctype == "b":
+                        v = c.find(f"{{{ss_ns}}}v")
+                        vals.append("TRUE" if (v is not None and v.text == "1") else "FALSE")
+                    else:
+                        v = c.find(f"{{{ss_ns}}}v")
+                        if v is not None and v.text is not None:
+                            vals.append(_fmt_chart_scalar(v.text))
+                if vals:
+                    rows_txt.append("\t".join(vals))
+            parts.append(f"=== SHEET: {sname} ===\n" + "\n".join(rows_txt))
+        return "\n".join(parts)
+
+
+def _extract_docx_text(path: Path) -> str:
+    """Extract paragraph, table, footnote, and header/footer text from a DOCX file."""
+    w_ns = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+    chunks = []
+    with zipfile.ZipFile(path, "r") as z:
+        names = [n for n in ("word/document.xml", "word/footnotes.xml", "word/endnotes.xml") if n in z.namelist()]
+        names += sorted(n for n in z.namelist() if re.fullmatch(r"word/(?:header|footer)\d+\.xml", n))
+        for nm in names:
+            root = etree.fromstring(z.read(nm))
+            for p in root.iter(f"{{{w_ns}}}p"):
+                txt_parts = []
+                for node in p.iter():
+                    ln = etree.QName(node).localname
+                    if ln == "t" and node.text:
+                        txt_parts.append(node.text)
+                    elif ln == "tab":
+                        txt_parts.append("\t")
+                    elif ln == "br":
+                        txt_parts.append("\n")
+                line = "".join(txt_parts).strip()
+                if line:
+                    chunks.append(line)
+    return "\n".join(chunks)
+
+
+def _extract_pptx_text(path: Path, slide_filter=None) -> str:
+    pr = Presentation(str(path))
+    slides = list(enumerate(pr.slides, 1))
+    if slide_filter is not None:
+        idx = int(slide_filter)
+        check(1 <= idx <= len(slides), f"slide {idx} out of range (1..{len(slides)}) in {path}")
+        slides = [slides[idx - 1]]
+    parts = []
+    for pn, sl in slides:
+        nt = sl.notes_slide.notes_text_frame.text.strip() if (sl.has_notes_slide and sl.notes_slide.notes_text_frame) else ""
+        parts.append(f"=== SLIDE {pn} ===\n{slide_visible_text(sl)}\n{nt}")
+    return "\n".join(parts)
+
+
 def normalize_quote_text(s: str) -> str:
     s = unicodedata.normalize("NFKC", s)
     return "".join(s.split())
@@ -1178,7 +1319,8 @@ def verify_evidence(src: dict):
         "missing source detail (locator/quote)",
     )
     src["sha256"] = sha_file(path)
-    if path.suffix.lower() == ".pdf":
+    ext = path.suffix.lower()
+    if ext == ".pdf":
         import fitz
 
         try:
@@ -1198,12 +1340,18 @@ def verify_evidence(src: dict):
                 f"PDF page {src['page']} has no extractable text (possibly scanned/image-only); "
                 f"transcribe to UTF-8 text with page markers first: {path}",
             )
+    elif ext in (".xlsx", ".xlsm"):
+        data = _extract_xlsx_text(path, sheet_filter=src.get("sheet"))
+    elif ext == ".docx":
+        data = _extract_docx_text(path)
+    elif ext == ".pptx":
+        data = _extract_pptx_text(path, slide_filter=src.get("slide", src.get("page")))
     else:
-        data = path.read_text(encoding="utf8")
+        data = path.read_text(encoding="utf-8-sig")
 
     q_norm = normalize_quote_text(src["quote"])
     matched = q_norm in normalize_quote_text(data)
-    if not matched and path.suffix.lower() == ".pdf":
+    if not matched and ext == ".pdf":
         matched = normalize_pdf_dehyphen(src["quote"]) in normalize_pdf_dehyphen(data)
     check(matched, f"source quote mismatch {src['locator']}")
 
@@ -1633,11 +1781,44 @@ def insert_chart_spec(pr: Presentation, sl, ch_spec: dict):
     }
 
 
-def slide_visible_text(sl) -> str:
+def _iter_evidence_shapes(shapes):
+    for s in shapes:
+        yield s
+        if etree.QName(s._element).localname == "grpSp" and hasattr(s, "shapes"):
+            yield from _iter_evidence_shapes(s.shapes)
+
+
+def _shape_text_with_superscripts(s) -> str:
+    """Return text where superscript runs (a:rPr/@baseline > 0) after digits emit '^' for exact scientific-notation verification."""
+    if not s.has_text_frame:
+        return ""
+    paras = []
+    for p in s.text_frame.paragraphs:
+        buf = []
+        for r in p.runs:
+            txt = r.text or ""
+            rpr = r._r.find(qn("a:rPr"))
+            bl = 0
+            if rpr is not None and rpr.get("baseline"):
+                try:
+                    bl = int(rpr.get("baseline"))
+                except ValueError:
+                    bl = 0
+            if bl > 0 and buf and buf[-1].rstrip().endswith("10") and re.fullmatch(r"[−+-]?\d+", txt.strip()):
+                buf.append(f"^{txt.strip()}")
+            else:
+                buf.append(txt)
+        paras.append("".join(buf))
+    return "\n".join(paras)
+
+
+def slide_visible_text(sl, preserve_superscripts: bool = False) -> str:
     parts = []
-    for s in sl.shapes:
+    for s in _iter_evidence_shapes(sl.shapes):
+        if etree.QName(s._element).localname == "grpSp":
+            continue
         if s.has_text_frame:
-            parts.append(s.text)
+            parts.append(_shape_text_with_superscripts(s) if preserve_superscripts else s.text)
         if has_omml(s):
             parts.extend(shape_omml_texts(s))
         if s.has_table:
@@ -2693,7 +2874,7 @@ def build_deck(
             if (sl.has_notes_slide and sl.notes_slide.notes_text_frame)
             else row.get("notes", "")
         )
-        slide_nums = extract_numbers(visible + " " + notes_for_num)
+        slide_nums = extract_numbers(slide_visible_text(sl, preserve_superscripts=True) + " " + notes_for_num)
         quote_nums = extract_numbers(quoted)
         derived_allowed = {str(x) for x in row.get("derived_numbers", [])}
         unmatched = sorted(slide_nums - quote_nums - derived_allowed)
@@ -2824,9 +3005,23 @@ def build_deck(
 def cmd_inspect(args):
     p = Path(args.file)
     if not p.exists():
-        raise FileNotFoundError(f"missing pptx file: {p}")
-    pr = Presentation(str(p))
-    info = inspect_presentation(pr)
+        raise FileNotFoundError(f"missing input file: {p}")
+    ext = p.suffix.lower()
+    if ext in (".xlsx", ".xlsm"):
+        txt = _extract_xlsx_text(p)
+        sheets = []
+        for chunk in txt.split("=== SHEET: ")[1:]:
+            title, _, body = chunk.partition(" ===\n")
+            lines = body.splitlines()
+            sheets.append({"name": title, "rows_count": len(lines), "preview": lines[:12]})
+        info = {"kind": "xlsx", "file": str(p), "sha256": sha_file(p), "sheets": sheets}
+    elif ext == ".docx":
+        txt = _extract_docx_text(p)
+        lines = txt.splitlines()
+        info = {"kind": "docx", "file": str(p), "sha256": sha_file(p), "line_count": len(lines), "preview": lines[:30]}
+    else:
+        pr = Presentation(str(p))
+        info = inspect_presentation(pr)
     if getattr(args, "out", None):
         save_json(Path(args.out), info)
     print(json.dumps(info, ensure_ascii=False, indent=2))
