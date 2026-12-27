@@ -21,7 +21,7 @@ def contract(v,s,path):
     if 'enum' in s: require(v in s['enum'],path+' outside enum')
     if isinstance(v,dict):
         props=s.get('properties',{})
-        for k in s.get('required',list(props)):
+        for k in s.get('required',[]):
             require(k in v,path+' missing '+k)
         for k,sub in props.items():
             if k in v: contract(v[k],sub,path+'.'+k)
@@ -55,7 +55,30 @@ def check():
         by[label].append(r['value'])
     require(set(by)==set(stats),'groups mismatch')
     svg=ET.parse(out/'plot.svg')
-    require(len(svg.findall('{*}circle'))==len(clean),'plot count')
+    circles=svg.findall('{*}circle')
+    medians=svg.findall('{*}path')
+    require(len(circles)==len(clean),'plot count')
+    require(len(medians)==len(by),'median marker count')
+    all_values=[r['value'] for r in clean]
+    low,high=min(all_values),max(all_values)
+    def plot_x(x):
+        return 500.0 if low==high else 240+520*(x-low)/(high-low)
+    offset=0
+    for i,label in enumerate(sorted(by)):
+        values=by[label]
+        h=85+55*i
+        for j,v in enumerate(values):
+            circle=circles[offset+j]
+            require(math.isclose(float(circle.attrib['cx']),plot_x(v),rel_tol=1e-12,abs_tol=1e-8)
+                    and math.isclose(float(circle.attrib['cy']),h+j%15-7,abs_tol=1e-8),
+                    'plot coordinate '+label+' record '+str(j+1))
+        offset+=len(values)
+        marker=medians[i].attrib.get('d','')
+        import re
+        match=re.fullmatch(r'M([^ ]+) ([^v]+)v32',marker)
+        require(match is not None and math.isclose(float(match[1]),plot_x(statistics.median(values)),rel_tol=1e-12,abs_tol=1e-8)
+                and math.isclose(float(match[2]),h-16,abs_tol=1e-8),'median marker '+label)
+
     report=(out/'report.md').read_text(encoding='utf8')
     for label,x in by.items():
         d=stats[label]
@@ -74,9 +97,9 @@ def check():
     require(final['case_id']==case['case_id'],'final case_id mismatch')
     s=case['output_contract']
     if isinstance(s,list) and all(isinstance(k,str) for k in s):
-        s={'properties':dict.fromkeys(s,{})}
+        s={'properties':dict.fromkeys(s,{}),'required':s}
     elif isinstance(s,dict) and 'properties' not in s and 'required' not in s:
-        s={'properties':s}
+        s={'properties':s,'required':list(s)}
     if not isinstance(s,dict) or not isinstance(s.get('properties',s.get('required')), (dict,list)):
         print('Unrecognized contract, manual check required')
         return 2
