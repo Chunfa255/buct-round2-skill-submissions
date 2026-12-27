@@ -374,6 +374,41 @@ def _collect_file_refs(data, props, out_dir, checked_files, errors, warnings, pr
                         _collect_file_refs(item, item_props, out_dir, checked_files, errors, warnings, f"{child_path}[{idx}]")
 
 
+def _collect_explicit_paths(value, spec, out_dir, checked_files, errors, path="$"):
+    """Check paths declared by the schema even without file-like field names or extensions.
+
+    Traversal follows declared object properties and nested array item schemas.
+    Unspecified provenance fields are left to the existing heuristic checks.
+    """
+    if not isinstance(spec, dict):
+        return
+    type_hint = str(spec.get("type", "")).lower()
+    format_hint = str(spec.get("format", "")).lower()
+    is_path = type_hint in ("file", "path") or format_hint in ("file", "path", "file-path")
+    if is_path:
+        if not isinstance(value, str) or not value.strip():
+            errors.append(f"{path}: expected non-empty output path")
+            return
+        if spec.get("relative") and Path(value).is_absolute():
+            message = f"{path}: expected a relative output path"
+            if message not in errors:
+                errors.append(message)
+        if not any(row.get("field") == path and row.get("path") == value for row in checked_files):
+            target = _resolve_out_file(out_dir, value)
+            exists = _valid_output(target, out_dir)
+            checked_files.append({"field": path, "path": value, "exists": exists})
+            if not exists:
+                errors.append(f"{path}: referenced file missing or empty: {value}")
+    if isinstance(value, list) and isinstance(spec.get("items"), dict):
+        for i, item in enumerate(value):
+            _collect_explicit_paths(item, spec["items"], out_dir, checked_files, errors, f"{path}[{i}]")
+    if isinstance(value, dict):
+        props = spec.get("properties") or {}
+        for key, val in value.items():
+            if key in props:
+                _collect_explicit_paths(val, props[key], out_dir, checked_files, errors, f"{path}.{key}")
+
+
 def validate_contract(payload, raw_contract, out_dir, expected_case_id=None):
     """Validate result payload against dynamic output_contract and on-disk output files."""
     errors = []
@@ -422,6 +457,7 @@ def validate_contract(payload, raw_contract, out_dir, expected_case_id=None):
 
     # Check file references inside payload
     _collect_file_refs(payload, norm["properties"], out_dir, checked_files, errors, warnings)
+    _collect_explicit_paths(payload, root_spec, out_dir, checked_files, errors)
 
     # Consistency check on status vs uncertainty
     status = payload.get("status")
