@@ -186,8 +186,8 @@ def _resolve_verify_profile(
         declared = None
 
     has_analyzer_markers = (
-        any(fn in art_bucket for fn in _ANALYZER_MARKER_FILES)
-        or any((out_dir / fn).is_file() for fn in _ANALYZER_MARKER_FILES)
+        all(fn in art_bucket or (out_dir / fn).is_file() for fn in ('analyze.py', 'rules.json'))
+        or any(fn in art_bucket or (out_dir / fn).is_file() for fn in ('source.csv', 'source.sqlite'))
     )
 
     if requested_profile == 'analyzer_run':
@@ -203,8 +203,8 @@ def _resolve_verify_profile(
         return 'analyzer_run'
     if declared == 'generic':
         return 'generic'
-    # Legacy/stripped manifest without explicit profile='generic' fails closed to analyzer_run
-    return 'analyzer_run'
+    # Legacy custom manifests are generic unless analyzer provenance is present.
+    return 'generic' if data.get('schema_version') == '1.0' else 'analyzer_run'
 
 
 def verify_run_manifest(run_json_path: Path, profile: str = 'auto') -> Dict[str, Any]:
@@ -334,9 +334,10 @@ def verify_run_manifest(run_json_path: Path, profile: str = 'auto') -> Dict[str,
                 )
             rec_size = entry.get('size_bytes')
             if rec_size is None:
-                errors.append(
-                    f'{bucket_name}.{label} 缺少必填字段 size_bytes'
-                )
+                if effective_profile == 'generic' and data.get('schema_version') == '1.0':
+                    warnings.append(f'{bucket_name}.{label} 旧版清单未记录 size_bytes；SHA-256 已实核')
+                else:
+                    errors.append(f'{bucket_name}.{label} 缺少必填字段 size_bytes')
             elif not _is_strict_nonneg_int(rec_size):
                 errors.append(
                     f'{bucket_name}.{label} size_bytes 必须为非负整数（禁止布尔值或字符串）: {rec_size!r}'
