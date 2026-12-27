@@ -44,7 +44,7 @@ python3 -B "$SKILL_DIR/clean.py" --input /app/work/snapshots/<TABLE> --rules /ap
 ```bash
 python3 -B "$SKILL_DIR/verify_and_emit.py" --work-dir /app/work --clean-dir /app/work/pass1 --out-dir /app/output --case /input/case.json
 ```
-（混合脚本改用 `--cleaned-csv /app/output/<target>.csv --keys <k1,k2>`。）默认 Advisory（`exit 0`），加 `--strict` 在 `passed=false` 时退出 `2`。传入 `--clean-dir` 时强制校验 `run.json` 全部声明产物的 SHA-256 并逐行对账 `clean.csv`/`review.csv`/`audit.jsonl`/`report.json`/`result.json`（含状态枚举一致性）；显式传入的 `--case` 若缺失、损坏或非对象直接判失败；省略 `--case` 或 `--clean-dir` 时明确标记 `limited_mode=true` 及 `verification_mode`。XLSX 序列日期默认自动传播各输入工作簿实际历元（`date1904`），支持字段级 `excel_epoch` 显式覆盖。直接从磁盘严格回读最终 CSV，重算 SHA-256、行守恒（`accounting_ok`）、逐列空值/真零/删失/`±`/Excel 错误残留、公式风险提示与 `output_contract` 校验，生成 `data_quality_report.md`、`reproducibility_log.md`、`contract_audit.json` 与按契约映射的 `result.json`。交付前逐条清零 `errors` 并核查 `unit_decisions`、`unresolved` 与全部引用路径；若仍有未决项，明确列出文件行号、原值、缺失依据、影响与所需确认。
+（混合脚本改用 `--cleaned-csv /app/output/<target>.csv --keys <k1,k2>`，省略 `--clean-dir` 并如实注明仅回读核验；若同时提供两者则成品必须与审计的 clean.csv 字节一致。）默认 Advisory（`exit 0`），加 `--strict` 在 `passed=false` 时退出 `2`。传入 `--clean-dir` 时强制校验 `run.json` 全部声明产物的 SHA-256 并逐行对账 `clean.csv`/`review.csv`/`audit.jsonl`/`report.json`/`result.json`（含状态枚举一致性）；显式传入的 `--case` 若缺失、损坏或非对象直接判失败；省略 `--case` 或 `--clean-dir` 时明确标记 `limited_mode=true` 及 `verification_mode`。XLSX 序列日期默认自动传播各输入工作簿实际历元（`date1904`），支持字段级 `excel_epoch` 显式覆盖。直接从磁盘严格回读最终 CSV，重算 SHA-256、行守恒（`accounting_ok`）、逐列空值/真零/删失/`±`/Excel 错误残留、公式风险提示与 `output_contract` 校验，生成 `data_quality_report.md`、`reproducibility_log.md`、`contract_audit.json` 与按契约映射的 `result.json`。交付前逐条清零 `errors` 并核查 `unit_decisions`、`unresolved` 与全部引用路径；若仍有未决项，明确列出文件行号、原值、缺失依据、影响与所需确认。
 
 ## 适用边界
 
