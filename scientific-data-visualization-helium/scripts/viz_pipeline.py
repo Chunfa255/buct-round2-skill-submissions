@@ -1325,20 +1325,25 @@ def get_contract_value(case_meta: Dict[str, Any], keys: Sequence[str], include_f
     return None
 
 
-def replace_log_axis_claim(text: str, axis: str, replacement: str) -> str:
-    """Match explicit scale labels, keeping quantities such as 'log10 copies' intact."""
+def replace_log_axis_claim(text: str, axis: str, replacement: str, include_unnamed: bool = True) -> str:
+    """Match explicit axis scale labels without confusing log-transformed quantities or the other axis."""
     log = r"(?:log10|logarithmic|log[- ]?scale)"
     named = rf"{axis}[- ]axis"
-    pattern = (
-        rf"\b{log}\s+(?:{named}|axis|scale)\b"
-        rf"|\blog[- ]?scale\b"
-        rf"|\b{named}\s*[:=]\s*{log}\b"
-        rf"|\b{named}\s*\(\s*{log}\s*\)"
-        rf"|\[\s*{log}(?:\s+scale)?\s*\]"
-        rf"|\(\s*{log}(?:\s+(?:{named}|axis|scale))?\s*\)"
-        rf"|^{log}$"
-    )
-    out = re.sub(pattern, replacement, text, flags=re.IGNORECASE)
+    patterns = [
+        rf"\b{log}\s+{named}\b",
+        rf"\b{named}\s*[:=]\s*{log}\b",
+        rf"\b{named}\s*\(\s*{log}\s*\)",
+        rf"\b{named}\s+{log}\b",
+    ]
+    if include_unnamed:
+        patterns += [
+            rf"\b{log}\s+(?:axis|scale)\b",
+            rf"\blog[- ]?scale\b",
+            rf"\[\s*{log}(?:\s+scale)?\s*\]",
+            rf"\(\s*{log}(?:\s+(?:axis|scale))?\s*\)",
+            rf"^{log}$",
+        ]
+    out = re.sub("|".join(patterns), replacement, text, flags=re.IGNORECASE)
     if replacement == "":
         out = re.sub(r"\s{2,}", " ", out).strip()
     return out
@@ -1386,6 +1391,27 @@ def render_pipeline(args: argparse.Namespace) -> Dict[str, Any]:
     out_dir.mkdir(parents=True, exist_ok=True)
 
     case_meta = load_case_json(Path(args.case_json)) if args.case_json else {}
+    # CLI overrides explicit case metadata. Omitted flags are distinct from explicit linear/300.
+    for axis in ("x", "y"):
+        attr = f"{axis}_scale"
+        if getattr(args, attr) is None:
+            requested = get_contract_value(case_meta, [attr], include_figure_spec=True)
+            val = str(requested if requested is not None else "linear").strip().lower()
+            if val in {"log", "logarithmic"}:
+                val = "log10"
+            if val not in {"linear", "log10"}:
+                raise ValueError(f"Unsupported {attr}: {requested!r}")
+            setattr(args, attr, val)
+    if args.dpi is None:
+        requested_dpi = get_contract_value(case_meta, ["dpi", "png_dpi"], include_figure_spec=True)
+        if requested_dpi is None:
+            args.dpi = 300
+        else:
+            if isinstance(requested_dpi, bool) or not re.fullmatch(r"[1-9]\d*", str(requested_dpi)):
+                raise ValueError("Explicit PNG DPI must be a positive integer.")
+            args.dpi = int(requested_dpi)
+    if args.dpi <= 0:
+        raise ValueError("PNG DPI must be positive.")
     case_id = args.case_id or case_meta.get("case_id") or Path(args.source).stem
 
     loaded = load_source_readonly(
@@ -1932,6 +1958,11 @@ def render_pipeline(args: argparse.Namespace) -> Dict[str, Any]:
             })
             y_scale = "linear"
 
+    if x_scale == "log10" and is_x_date:
+        anomalies.append({"code": "log_scale_invalid_date_axis", "axis": "x", "severity": "error",
+                          "message": "Date axes use linear elapsed time, not logarithmic day offsets; fell back to linear."})
+        uncertainty.append("Requested log10 date axis was reverted to linear.")
+        x_scale = "linear"
     if x_scale == "log10" and is_x_numeric:
         non_pos_x = [rec["row_id"] for rec in valid_records if rec["x"] <= 0]
         if non_pos_x:
@@ -1947,6 +1978,7 @@ def render_pipeline(args: argparse.Namespace) -> Dict[str, Any]:
                 ),
             })
             uncertainty.append("Requested log10 x-scale was reverted to linear because non-positive values exist.")
+            change_records.append({"action": "log_scale_fallback_linear", "axis": "x", "reason": "non_positive_values"})
             x_scale = "linear"
 
     def ordered_unique(seq: Sequence[Any]) -> List[Any]:
@@ -2250,6 +2282,12 @@ def render_pipeline(args: argparse.Namespace) -> Dict[str, Any]:
                 "source_rows": [m["row_id"] for m in members],
             })
         all_x_for_bounds = [hist_bins[0]["x_low"], hist_bins[-1]["x_high"]]
+        if x_scale == "log10" and min(all_x_for_bounds) <= 0:
+            anomalies.append({"code": "log_scale_non_positive_bounds", "axis": "x", "severity": "error",
+                              "message": "Histogram bin edges include non-positive values; fell back to linear x-scale."})
+            uncertainty.append("Requested logarithmic histogram x-axis was reverted to linear to preserve all bins.")
+            change_records.append({"action": "log_scale_fallback_linear", "axis": "x", "reason": "non_positive_bin_bounds"})
+            x_scale = "linear"
         all_y_for_bounds = [0.0] + [float(b["count"]) for b in hist_bins]
         stats_summary["histogram"] = {
             "n": n_total, "bin_width": bin_w, "num_bins": len(hist_bins),
@@ -3142,6 +3180,7 @@ def render_pipeline(args: argparse.Namespace) -> Dict[str, Any]:
     numeric_axis_lbl = make_axis_label(y_col, y_unit, args.y_label, numeric=True)
     value_axis = "x" if effective_orientation == "horizontal" else "y"
     y_scale_downgraded = args.y_scale == "log10" and y_scale == "linear"
+    x_scale_downgraded = args.x_scale == "log10" and x_scale == "linear" and chart_type in {"trend", "scatter", "histogram"}
     if y_scale_downgraded and chart_type != "histogram":
         numeric_axis_lbl = replace_log_axis_claim(numeric_axis_lbl, value_axis, "")
         numeric_axis_lbl = re.sub(r"\s*\(\s*\)\s*", " ", numeric_axis_lbl).strip()
@@ -3163,9 +3202,17 @@ def render_pipeline(args: argparse.Namespace) -> Dict[str, Any]:
         if x_scale == "log10" and is_x_numeric:
             x_axis_label += " [log10]"
 
+    if chart_type == "histogram" and x_scale == "log10" and "[log10]" not in x_axis_label:
+        x_axis_label += " [log10]"
+    if x_scale_downgraded:
+        x_axis_label = replace_log_axis_claim(x_axis_label, "x", "")
+        if "linear scale" not in x_axis_label.lower():
+            x_axis_label += " [linear scale]"
     fig_title = args.title or f"{y_col} by {x_col or group_col or 'Distribution'}"
     if y_scale_downgraded:
-        fig_title = replace_log_axis_claim(fig_title, value_axis, "linear scale")
+        fig_title = replace_log_axis_claim(fig_title, value_axis, "linear scale", include_unnamed=x_scale != "log10")
+    if x_scale_downgraded:
+        fig_title = replace_log_axis_claim(fig_title, "x", "linear scale", include_unnamed=y_scale != "log10")
     panel_label = args.panel_label or "A"
 
     # Build Gridlines & Ticks
@@ -3485,6 +3532,8 @@ def render_pipeline(args: argparse.Namespace) -> Dict[str, Any]:
     # Export additional formats (respecting CLI or case.json figure_spec.requested_formats)
     if args.formats == "auto":
         req_fmts_raw = fig_spec.get("requested_formats") or ["svg"]
+        if isinstance(req_fmts_raw, str):
+            req_fmts_raw = req_fmts_raw.split(",")
         requested_formats = [str(f).strip().lower() for f in req_fmts_raw if str(f).strip()]
     else:
         requested_formats = [fmt.strip().lower() for fmt in args.formats.split(",") if fmt.strip()]
@@ -3986,15 +4035,17 @@ def verify_pipeline(args: argparse.Namespace) -> Dict[str, Any]:
     allow_negative = bool(mapping.get("allow_negative", True))
     excluded_rids = set(ev.get("excluded_row_ids", []))
 
-    # Check SVG text consistency for linear fallback (axis label AND figure title)
-    value_axis = "x" if orientation == "horizontal" else "y"
-    if mapping[value_axis + "_scale"] == "linear":
+    # Check both physical axes, not only the original target/value axis.
+    for value_axis in ("x", "y"):
+        if mapping[value_axis + "_scale"] != "linear":
+            continue
+        other_axis = "y" if value_axis == "x" else "x"
         label = svg_by_id.get(f"axis-{value_axis}-label")
         label_text = "".join(label.itertext()) if label is not None else ""
         title_el = svg_by_id.get("figure-title")
         title_text = "".join(title_el.itertext()) if title_el is not None else ""
         label_ok = replace_log_axis_claim(label_text, value_axis, "") == label_text
-        title_ok = replace_log_axis_claim(title_text, value_axis, "") == title_text
+        title_ok = replace_log_axis_claim(title_text, value_axis, "", include_unnamed=mapping[other_axis + "_scale"] != "log10") == title_text
         record_check("linear_axis_label_consistent", label_ok and title_ok, {
             "axis": value_axis, "label": label_text, "title": title_text,
             "label_ok": label_ok, "title_ok": title_ok,
@@ -4985,13 +5036,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_ren.add_argument("--title", default=None)
     p_ren.add_argument("--panel-label", default="A")
     p_ren.add_argument("--error-bar", default="auto_contract", help="Explicit semantics: none, sd, se, ci95, iqr (or auto_contract from case.json; ambiguous tokens flagged & omitted).")
-    p_ren.add_argument("--x-scale", default="linear", choices=["linear", "log10"])
-    p_ren.add_argument("--y-scale", default="linear", choices=["linear", "log10"])
+    p_ren.add_argument("--x-scale", default=None, choices=["linear", "log10"])
+    p_ren.add_argument("--y-scale", default=None, choices=["linear", "log10"])
     p_ren.add_argument("--preset", default="one_half_column", choices=["single_column", "one_half_column", "double_column", "report_wide"])
     p_ren.add_argument("--width-mm", type=float, default=None)
     p_ren.add_argument("--height-mm", type=float, default=None)
     p_ren.add_argument("--formats", default="auto", help="Comma-separated formats (svg,png,pdf) or 'auto' from case.json figure_spec.")
-    p_ren.add_argument("--dpi", type=int, default=300)
+    p_ren.add_argument("--dpi", type=int, default=None)
     p_ren.add_argument("--deduplicate", default="auto", choices=["auto", "keep", "exact"])
     p_ren.add_argument("--sql-files", default=None, help="Optional comma-separated SQL file paths for sql_paths contract field.")
     p_ren.add_argument("--show-ols", action="store_true")
