@@ -46,7 +46,7 @@ description: 面向 CSV 与只读 SQLite 快照的可追溯科研统计分析与
 - **OLS 回归**（`design: "regression"`，提供 `target`、`predictors`，可选 `categorical_predictors`、`reference_levels`、`id`）：
   - **支持分类预测变量**：显式声明 `categorical_predictors`（适用于数字编码分类如品种 `1/2/3`）或纯文本低基数类别自动参照水平哑变量编码（`drop_first=True`，可配 `reference_levels`）。
   - **尺度无关薄 SVD 求解**：全过程不构造 `XᵀX`，支持 `1e-300` 至 `1e160` 量纲；基于**坐标不变子空间夹角判据**判定原始物理坐标参数可识别性，完全/近似共线（含大偏移常量和如 `x+z=5e8`、极小比例 `z=1e-9*x`）严格修正自由度、标 `partial` 与 `rank_deficient_collinearity` 并置不可识别项为 `null`。
-  - **护栏与诊断**：常量 `y` 诚实返回 `undetermined`（不输出假 `R²=1.0`）；输出经典与 **HC3 稳健 SE**（`h_ii >= 1 - 1e-10` 回退 HC1 并单列 Cook's D 未定义计数）、`R²`/调整 `R²`/`RMSE`/`MAE`/条件数/`β*`/`VIF`/Breusch-Pagan/Durbin-Watson（附横截面无序提醒）/残差正态性（`n > 5000` 回退 D'Agostino-Pearson）与偏峰度；细粒度审计缺失/单位/删失/重复行（`status="partial"`），并附去重（`sensitivity_dedup_exact`）与去高影响点（`sensitivity_no_influential`）敏感性对照。
+  - **护栏与诊断**：常量 `y` 诚实返回 `undetermined`（不输出假 `R²=1.0`）；输出经典与 **HC3 稳健 SE**（`h_ii >= 1 - 1e-10` 回退 HC1 并单列 Cook's D 未定义计数）、`R²`/调整 `R²`/`RMSE`/`MAE`/条件数/`β*`/`VIF`/Breusch-Pagan/Durbin-Watson（附横截面无序提醒）/残差正态性（`n > 5000` 回退 D'Agostino-Pearson）与偏峰度；细粒度审计缺失/单位/删失/重复行；信息性异常与保留的自然离群点不等于分析未完成，实际数据问题仍报告，并附去重（`sensitivity_dedup_exact`）与去高影响点（`sensitivity_no_influential`）敏感性对照。
 - **列联表**（`design: "contingency"`，提供 `row`、`col`，可选 `id`）：输出 χ²、期望频数、2×2 Yates χ² / Fisher 精确检验 / 明确口径的 OR（零单元格 Haldane-Anscombe 0.5 校正）与风险差 RD（**Newcombe 1998 Method 10 混合 Wilson score 95% CI**，天然严格落于 `[-1, 1]` 且完全分离下保留真实不确定性，绝不使用 Wald 钳制）及各自 95% CI；稀疏 `r×c` 执行固定种子（`seed=42`）Monte Carlo 置换精确检验（`n <= 50000`），稀疏时解读优先引用 `p_exact`；附 Cramér's V（**非中心 χ² 反演 95% CI**）与偏倚校正 V；缺失、稀疏期望频数、数字格式差异（如 `'1'` vs `'1.0'`）及 SQLite 混合类型均记入 `issues`。
 - **Hodges-Lehmann 位移与 CI**：任意样本规模均采用精确秩和/符号秩反演（超过 `250,000` 对时使用 `O(n log R)` 居中缩放二分阶统计量），绝不用观测差值分位冒充估计量 CI。
 
@@ -62,7 +62,7 @@ description: 面向 CSV 与只读 SQLite 快照的可追溯科研统计分析与
 - CSV 与 SQLite 统一类型安全且 NULL 一致的 `where` 语义（文本比较自动去首尾空白，数值条件安全排除脏文本/非有限值，支持 `value: null` 的 `=`/`!=`）。
 - 全 6 类设计均生成纯 XML 确定性 `distribution.svg`（独立/配对/描述：自适应标签 + IQR/中位数/均值 + 配对差值零线；相关：散点 + OLS 线 + 离群高亮；回归：残差 vs 拟合 + 标准化残差正态 Q-Q；列联表：100% 堆叠构成比条形图），极端尺度 `[-1e308, 1e308]` 下安全缩放无溢出。
 - `report.md` 输出完整结构化 Markdown 表格（描述统计、Brown-Forsythe、ANOVA、两两对比、Games-Howell、KW/MW/Cliff's δ/HL、OLS 系数与诊断、列联表与 OR/RD、敏感性、不确定性及复现环境），并用 `< 1e-300` 替代误导性的字面 `p=0`。
-- `run.json.sha256`（schema `1.1`，`profile: "analyzer_run"`）严格分离 `original_inputs`、`adapted_inputs`、`artifacts` 并声明 `required_artifacts`；`digest_manifest.py verify` 支持 `--profile auto|analyzer_run|generic`（默认 `auto` 遇分析目录或缺失 `profile` 均 fail-closed 至 `analyzer_run`，严禁降级冒充），强制要求必填 `size_bytes`（非负整数、拒布尔）以及 `result.json`、`report.md`、`rules.json`、`analyze.py`、`source.csv`/`source.sqlite` 和 `ok`/`partial` 时的 `audit.json` 等契约产物全部声明且落盘哈希一致（即使同时删去条目并移走磁盘文件亦拦截），并与 `result.json` 的 `case_id`、`status` 和 `files` 哈希表交叉核验。通用 `digest_manifest.py build` 可用 `--profile generic`（及可选 `--require-artifact`）。
+- `run.json.sha256`（schema `1.1`，`profile: "analyzer_run"`）严格分离 `original_inputs`、`adapted_inputs`、`artifacts` 并声明 `required_artifacts`；`digest_manifest.py verify` 支持 `--profile auto|analyzer_run|generic`（默认 `auto` 检查声明与分析产物强特征；真正分析目录严禁降级冒充。无分析强特征的旧 schema 1.0 通用清单仍可核验），schema 1.1 与分析清单强制要求必填 `size_bytes`（非负整数、拒布尔）；旧 schema 1.0 通用清单仅缺大小时给警告，仍实核 SHA-256以及 `result.json`、`report.md`、`rules.json`、`analyze.py`、`source.csv`/`source.sqlite` 和 `ok`/`partial` 时的 `audit.json` 等契约产物全部声明且落盘哈希一致（即使同时删去条目并移走磁盘文件亦拦截），并与 `result.json` 的 `case_id`、`status` 和 `files` 哈希表交叉核验。通用 `digest_manifest.py build` 可用 `--profile generic`（及可选 `--require-artifact`）。
 
 ## 7. 命令与边界
 
