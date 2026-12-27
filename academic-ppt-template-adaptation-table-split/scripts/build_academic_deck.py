@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import io
 import posixpath
 import re
 import sys
@@ -20,6 +21,7 @@ import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+from xml.sax.saxutils import quoteattr
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
@@ -1296,9 +1298,15 @@ def build_deck(
 
     with zipfile.ZipFile(template_path, "r") as zf_in:
         template_member_names = set(zf_in.namelist())
-        pres_root = ET.fromstring(zf_in.read("ppt/presentation.xml"))
+        pres_raw = zf_in.read("ppt/presentation.xml")
+        pres_root = ET.fromstring(pres_raw)
         pres_rels = parse_rels_bytes(zf_in.read("ppt/_rels/presentation.xml.rels"))
         ct_root = ET.fromstring(zf_in.read("[Content_Types].xml"))
+
+        # A .potx is a template, but the output is an editable .pptx deck.
+        for item in ct_root:
+            if item.get("PartName") == "/ppt/presentation.xml" and item.get("ContentType") == "application/vnd.openxmlformats-officedocument.presentationml.template.main+xml":
+                item.set("ContentType", CONTENT_TYPES["presentation"])
 
         # Check if template already has a notesMaster
         notes_master_part = None
@@ -1333,6 +1341,22 @@ def build_deck(
         else:
             for ch in list(sldIdLst):
                 sldIdLst.remove(ch)
+
+        # All sample slides are replaced; template custom shows and slide sections
+        # otherwise point at stale slide IDs and may make renderers abort.
+        cust_show = pres_root.find(qn("p", "custShowLst"))
+        if cust_show is not None:
+            pres_root.remove(cust_show)
+        ext_list = pres_root.find(qn("p", "extLst"))
+        if ext_list is not None:
+            for ext in list(ext_list):
+                for child in list(ext):
+                    if child.tag == "{http://schemas.microsoft.com/office/powerpoint/2010/main}sectionLst":
+                        ext.remove(child)
+                if not list(ext):
+                    ext_list.remove(ext)
+            if not list(ext_list):
+                pres_root.remove(ext_list)
 
         def _alloc_part_name(preferred: str) -> str:
             """Return preferred zip part name if unused in template/new_parts, else a collision-free sibling."""
@@ -2680,7 +2704,20 @@ def build_deck(
                 {"PartName": f"/{rec['notes_part']}", "ContentType": CONTENT_TYPES["notesSlide"]},
             )
 
-        new_parts["ppt/presentation.xml"] = _xml_bytes(pres_root)
+        # Preserve namespace tokens used in extension attributes (mc:Ignorable).
+        # ElementTree otherwise discards declarations used only as attribute values.
+        pres_ns = {}
+        for _, (prefix, uri) in ET.iterparse(io.BytesIO(pres_raw), events=("start-ns",)):
+            if prefix:
+                pres_ns.setdefault(prefix, uri)
+        new_pres = _xml_bytes(pres_root)
+        pres_text = new_pres.decode("utf-8")
+        root_start = pres_text.index("<", pres_text.index("?>") + 2)
+        root_end = pres_text.index(">", root_start)
+        root_tag = pres_text[root_start:root_end]
+        declared = set(re.findall(r'xmlns:([\w.-]+)=', root_tag))
+        extra_attrs = "".join(" xmlns:" + prefix + "=" + quoteattr(uri) for prefix, uri in pres_ns.items() if prefix not in declared and prefix not in ("xml", "xmlns"))
+        new_parts["ppt/presentation.xml"] = (pres_text[:root_end] + extra_attrs + pres_text[root_end:]).encode("utf-8")
         new_parts["ppt/_rels/presentation.xml.rels"] = _build_rels_xml(pres_rels)
 
         # Assemble candidate package (excluding replaced slides/notesSlides) and prune unreachable template parts
