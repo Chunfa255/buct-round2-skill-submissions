@@ -2,6 +2,7 @@
 import argparse, collections, csv, hashlib, html, json, math, platform, shutil
 import sqlite3, statistics as st, sys
 from pathlib import Path
+from decimal import Decimal, InvalidOperation
 
 def read(p):
     return json.loads(p.read_text(encoding='utf-8-sig'))
@@ -56,7 +57,7 @@ def load(spec):
             result['queries'].append(dict(sql=q,file=spec['file'],rows=len(rows)))
     else:
         with p.open(encoding=spec.get('encoding','utf-8-sig'),newline='') as f:
-            it=csv.reader(f,delimiter=spec.get('delimiter','\t' if p.suffix=='.tsv' else ','),strict=True)
+            it=csv.reader(f,delimiter=spec.get('delimiter','\t' if p.suffix.lower()=='.tsv' else ','),strict=True)
             head=next(it,[]) if 'header' not in spec else spec['header']
             rows=list(it)
     if not rows or not head or len(set(head))!=len(head) or not all(head):
@@ -72,6 +73,26 @@ def numeric(s):
     except (TypeError,ValueError,OverflowError): pass
     return None
 
+def missing_measurement(value, markers):
+    if value is None or str(value).strip() in markers:
+        return True
+    # Measurement sentinels are numeric in the data dictionary; SQLite REAL may
+    # return -999.0 where CSV or plan describes -999. IDs must NOT use this rule.
+    try:
+        v=Decimal(str(value).strip())
+    except InvalidOperation:
+        return False
+    if not v.is_finite():
+        return False
+    for marker in markers:
+        try:
+            m=Decimal(str(marker).strip())
+            if m.is_finite() and v==m:
+                return True
+        except InvalidOperation:
+            continue
+    return False
+
 def stats(xs):
     d=dict(n=len(xs))
     if xs:
@@ -79,10 +100,12 @@ def stats(xs):
                  sample_sd=st.stdev(xs) if len(xs)>1 else None)
     return d
 
-def reconcile(rows,other,mapping,nums):
+def reconcile(rows,other,mapping,nums,missing=None):
     if not mapping or len(set(mapping.values()))!=len(mapping):
         raise ValueError('Need one-to-one field mapping')
     def canon(x,num):
+        if missing is not None and (x is None or str(x).strip() in missing or (num and missing_measurement(x,missing))):
+            return None
         n=numeric(x) if num else None
         return n if n is not None else (None if x is None else str(x))
     def bag(data,side):
@@ -109,10 +132,14 @@ def analyze(plan):
     cols=set(rows[0])
     if not ({y}|({g} if g else set())|set(keys))<=cols:
         raise ValueError('Check column names against '+str(sorted(cols)))
+    missing=plan.get('missing',[''])
+    if not isinstance(missing,list) or not all(isinstance(x,str) for x in missing):
+        raise ValueError('missing must be a list of strings')
     if 'compare' in plan:
         s=plan['compare']
-        reconcile(rows,load(s),s['map'],s.get('numeric',[y]))
-    missing=plan.get('missing',[''])
+        reconcile(rows,load(s),s['map'],s.get('numeric',[y]),missing if s.get('missing_equal') is True else None)
+        if s.get('missing_equal') is True:
+            warn('Comparison treats only configured missing codes and NULL as equivalent; raw values remain in source files.')
     def blank(x): return x is None or str(x).strip() in missing
     policy=plan.get('duplicates','keep')
     if policy not in ('keep','drop_exact'): raise ValueError('Invalid duplicates policy')
@@ -126,7 +153,7 @@ def analyze(plan):
         flags=[]
         x=numeric(r[y])
         label=str(r[g]) if g else 'All'
-        if blank(r[y]): flags.append('missing_value')
+        if missing_measurement(r[y],missing): flags.append('missing_value')
         elif x is None: flags.append('invalid_number')
         if g and blank(r[g]): flags.append('missing_group')
         k=tuple(r[a] for a in keys)
