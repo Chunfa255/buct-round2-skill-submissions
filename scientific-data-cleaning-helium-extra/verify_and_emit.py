@@ -5,6 +5,7 @@ Advisory by default (exit 0 unless --strict is given). Python 3.9+, stdlib only.
 import argparse
 import csv
 import hashlib
+import io
 import json
 import platform
 import re
@@ -39,7 +40,7 @@ def read_and_profile_csv(csv_path, keys=None):
     errors, warnings = [], []
     if enc_audit["nul_count"] or enc_audit["replacement_char_count"]:
         errors.append(f"{csv_path.name}: decode errors nul={enc_audit['nul_count']} fffd={enc_audit['replacement_char_count']}")
-    reader = csv.reader(text.splitlines(True), strict=True)
+    reader = csv.reader(io.StringIO(text, newline=""), strict=True)
     header = next(reader, None)
     if not header or any(not h for h in header) or len(set(header)) != len(header):
         errors.append(f"{csv_path.name}: empty or duplicate header")
@@ -235,6 +236,16 @@ def verify_run_artifacts_consistency(clean_dir, report_obj, rules_obj, run_resul
     if [(r.get("ref"), r.get("status")) for r in review_rows] != [(r["ref"], r["status"]) for r in expected_review]:
         errors.append("review.csv ref/status sequence disagrees with audit.jsonl")
 
+    if len(review_rows) == len(expected_review):
+        for idx, (act, exp) in enumerate(zip(review_rows, expected_review), 1):
+            for field in ("issues", "raw"):
+                try:
+                    parsed = _clean.load(act[field].encode("utf-8"))
+                except Exception as err:
+                    errors.append(f"review.csv row {idx} invalid {field}: {err}")
+                    continue
+                if parsed != exp.get(field):
+                    errors.append(f"review.csv row {idx} {field} disagrees with audit.jsonl")
     clean_fields = report_obj.get("clean_fields", {})
     for col in names:
         if col in clean_fields and all(col in r for r in clean_rows):
@@ -247,7 +258,9 @@ def verify_run_artifacts_consistency(clean_dir, report_obj, rules_obj, run_resul
             if act_zero != exp_zero:
                 errors.append(f"clean.csv zero_values mismatch on {col}: disk={act_zero} vs report={exp_zero}")
 
-    if isinstance(run_result_obj, dict):
+    if not isinstance(run_result_obj, dict):
+        errors.append("clean_dir/result.json missing or not a JSON object")
+    else:
         if run_result_obj.get("execution_succeeded") is not True:
             errors.append("clean_dir/result.json execution_succeeded is not True")
         if run_result_obj.get("input_rows") != report_obj.get("input_rows"):
@@ -592,13 +605,18 @@ def main():
         csv_stats = dict(path=str(csv_path), sha256="", rows=0, columns=[], parsed_rows=[], column_stats={}, errors=list(errors), warnings=[])
         checks["csv_readable"] = False
     else:
-        csv_stats = read_and_profile_csv(csv_path, keys=keys)
+        try:
+            csv_stats = read_and_profile_csv(csv_path, keys=keys)
+        except (UnicodeError, csv.Error) as exc:
+            csv_stats = dict(path=str(csv_path), sha256=sha256_file(csv_path), rows=0, columns=[], parsed_rows=[], column_stats={}, errors=[f"Final CSV unreadable: {exc}"], warnings=[])
         errors.extend(csv_stats["errors"])
         warnings.extend(csv_stats["warnings"])
         checks["csv_readable"] = not csv_stats["errors"]
 
     if isinstance(report_obj, dict) and csv_path.exists():
-        # If --cleaned-csv differs from clean_dir/clean.csv, still report row agreement explicitly.
+        # Full verification must bind the published CSV to the audited run, not merely its row count.
+        if args.cleaned_csv is not None and (clean_dir / "clean.csv").is_file() and sha256_file(clean_dir / "clean.csv") != csv_stats["sha256"]:
+            errors.append("Final CSV differs from clean_dir/clean.csv; rerun the clean audit or use explicit CSV-only limited mode for a hybrid output.")
         if report_obj.get("clean_rows") != csv_stats["rows"]:
             errors.append(f"Row mismatch: report clean_rows={report_obj.get('clean_rows')} vs disk={csv_stats['rows']}")
         if report_obj.get("accounting_ok") is not True:
