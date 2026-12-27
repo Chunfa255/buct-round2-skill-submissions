@@ -1635,7 +1635,7 @@ def _audit_sqlite_mixed_types(report, target_cols, issues_set):
     mixed = se.get('mixed_storage_type_columns') or []
     relevant = [m for m in mixed if m.get('column') in target_cols]
     if relevant:
-        issues_set.add('sqlite_mixed_storage_types')
+        se['source_table_warnings'] = relevant  # source-level warning; actual query rows are audited separately
         desc = '; '.join(
             f"{m['table']}.{m['column']}(declared={m['declared_type'] or 'NONE'}, typeof={m['storage_types']})"
             for m in relevant
@@ -3505,7 +3505,7 @@ def _fit_ols_core(y_arr, x_mat, term_names, is_dummy_flags, alpha=0.05):
     f_stat = (msr_s / mse_s) if (not perfect_fit and mse_s > 0.0) else None
     with np.errstate(over='ignore', under='ignore', invalid='ignore'):
         f_p = float(stats.f.sf(f_stat, df_model, df_resid)) if f_stat is not None else None
-    rmse = float(math.sqrt(mse_s) * y_sd)
+    rmse = float(math.sqrt(sse_s / n) * y_sd)
     mae = float(np.mean(np.abs(resid_s)) * y_sd)
 
     # Transform mapping standardized coefficients (with y scaled) to raw-x units (still / y_sd)
@@ -3744,9 +3744,8 @@ def run_regression(rows, cfg, r, out):
         for tok in non_miss:
             try:
                 fv = float(tok)
-                if math.isfinite(fv):
-                    any_numeric = True
-                    break
+                any_numeric = True  # numeric syntax, including non-finite values, is not categorical
+                break
             except ValueError:
                 if _detect_embedded_unit(tok) or _detect_censored_value(tok):
                     any_unit_or_cens = True
@@ -4485,7 +4484,8 @@ def _render_report_md(r):
                 )
             lines.append('\n'.join(trows))
             for z in r['results']:
-                lines.append(f"- {z['interpretation']}")
+                lo_sim, hi_sim = z['ci_simultaneous']
+                lines.append(f"- {z['interpretation']}；保守同时区间 [{lo_sim:.15g}, {hi_sim:.15g}]；单对 95% CI [{z['ci_95'][0]:.15g}, {z['ci_95'][1]:.15g}]；原始 p={_fmt_p_precise(z['p'])}、调整 p={_fmt_p_precise(z['p_adjusted'])}。")
         elif design == 'correlation':
             lines.append('## 相关性分析汇总')
             trows = [
@@ -4804,9 +4804,9 @@ def main():
 
         if r.get('issues'):
             r['uncertainty'].append('请按 audit.json 核查排除项、缺对、技术重复或异常，缺失与删失机制可能影响估计。')
-            non_trivial = set(r['issues']) - {'exact_duplicate', 'missing_value'}
-            if design in ('correlation', 'regression') and 'exact_duplicate' in r['issues']:
-                non_trivial.add('exact_duplicate')
+            non_trivial = set(r['issues']) - {'exact_duplicate', 'missing_value', 'iqr_review_retained'}
+            if design == 'contingency' and any(z.get('p_exact') is not None or z.get('fisher_p') is not None for z in r.get('results', [])):
+                non_trivial.discard('sparse_expected_count')
             if non_trivial and r['status'] == 'ok':
                 r['status'] = 'partial'
         if r.get('total', 0) > 0 and (r.get('excluded', 0) / r['total']) > 0.50:
