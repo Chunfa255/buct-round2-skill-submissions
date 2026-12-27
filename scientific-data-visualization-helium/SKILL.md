@@ -88,6 +88,8 @@ python3 /skills/weekly-skill/scripts/viz_pipeline.py render \
 - **Journal single-column long-label export (SVG + vector PDF + 300 DPI PNG)**:
   Pass `--case-json /input/case.json` (honoring `figure_spec.width_mm`, `height_mm`, `requested_formats`, `error_bar_semantics`) or `--width-mm 85 --height-mm 60 --orientation auto --error-bar sd --formats svg,png,pdf --dpi 300`.
 
+For explicit case metadata, `figure_spec.x_scale`, `y_scale` (`linear` or `log10`), `dpi`/`png_dpi`, and `requested_formats` (list or comma-separated string) are honored when corresponding CLI flags are omitted. CLI flags override metadata. If non-positive scatter/trend x values or histogram bin boundaries make log10 impossible, preserve all valid data and disclose the linear fallback in the axis text and audit; verify both numeric axes and figure title. A date axis represents elapsed time and does not use logarithmic epoch offsets.
+
 ### Step 4: Mandatory Independent Read-Back Verification (`verify`)
 ```bash
 python3 /skills/weekly-skill/scripts/viz_pipeline.py verify \
