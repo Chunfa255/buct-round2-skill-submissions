@@ -92,3 +92,6 @@
 | **A-migrate 反向防静默丢失测试** | 省略图表声明时仍 `build=ok`、`verify=pass`（退出码 `0`） | 触发 `UNMIGRATED_NATIVE_CHART`（`error`），`verify=fail`（2 errors），CLI 退出码 **`1`** | 证明原生图表或工作簿静默丢失在构建与校验两阶段均被拦截。 |
 | **B-reflow（4:3 中文双语组会、双栏对比、7×4 表 2）** | 无真实渲染验证 | `build=partial_with_warnings`（2 警），`verify=pass`，`render=ok` | `xmllint` 56 部件 0 错；实测导出 5 页 PDF + 5 张 PNG，视觉回读封面双语题名、双栏无重叠、表 2 六行带符号偏差与有效 n 均清晰完整（第 3 页页脚末尾存在轻微两行折行）。 |
 | **C-render（16:9 图 3 保真、图 4 缺失、缺失主题字体 `AbsentLabFont978`）** | 无 `fc-list` 跳过字体审计、无真实渲染验证 | `build=partial_with_errors`（1 错 2 警），`verify=pass`，`render=ok` | `fc-list` 原生检出 `FONT_FALLBACK_RISK: AbsentLabFont978`；`pdffonts` 记录实际回退字体；`xmllint` 52 部件 0 错；实测导出 4 页 PDF + 4 张 PNG，视觉回读第 3 页图 3 坐标轴与 `Mean (n=3)` 图例完整无裁切，第 4 页显式呈现 `[MISSING FIGURE: 图 4]` 未以图 3 冒充。 |
+
+## 2026-12-27 最小维护
+保持已发布的 72.33 基线，不引入大范围版式策略变更。修复 POTX 输出主部件类型、模板样例页替换后的残留自定义放映/分节引用，以及 presentation.xml 中仅出现在扩展属性值中的命名空间声明。用既有 F1 复杂模板复现此前渲染崩溃，修复后 4 页 PPTX、PDF 和 PNG 实际渲染成功；独立核验主内容类型、过期引用移除、mc:Ignorable 声明和模板 XML 原样保留。普通原生图表、自动表格续页和中文原生图表三个回归通过。深浅母版配色等既有局限未在本次最小修订中全面处理；上述测试非正式得分。
